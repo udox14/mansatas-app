@@ -36,7 +36,37 @@ describe('shared student attendance print document', () => {
     expect(rows).toContain('Jumat')
     expect(rows).not.toContain('Kamis')
     expect(rows.match(/<tr /g)).toHaveLength(1)
-    expect(html).toContain('<th>Hadir</th><th>Bolos</th><th>Sakit</th>')
+    expect(html).toContain('<th>Hadir</th><th>Sakit</th><th>Izin</th><th>Alfa</th><th>Bolos</th>')
+  })
+
+  it('prints one compact row per day with a single date column and no system text', () => {
+    const html = buildStudentAttendancePrintHtml({
+      ...options,
+      result: { ...data, days: [{ ...data.days![1], statusReason: 'Rekap setelah KBM. Teks sistem panjang.', sumberStatus: 'guru' }] },
+    })
+    expect(html).toContain('Jumat, 2 Okt 2026')
+    expect(html).toContain('Sakit: Matematika (J1–2)')
+    expect(html).not.toContain('Rekap setelah KBM')
+    expect(html).not.toContain('Blok Disubmit')
+    expect(html).not.toContain('<th>Sumber</th>')
+  })
+
+  it('only shows workflow statuses in the summary and legend when they apply', () => {
+    const plain = buildStudentAttendancePrintHtml(options)
+    expect(plain).not.toContain('Perlu Keputusan Wali')
+    expect(plain).not.toContain('Belum Ada Input')
+    const withBolos = buildStudentAttendancePrintHtml({
+      ...options,
+      result: { ...data, summary: { ...data.summary!, parsial: 1, perlu_konfirmasi_wali: 2 }, days: [{ ...data.days![1], statusHari: 'BOLOS' }] },
+    })
+    expect(withBolos).toContain('<th>Perlu Keputusan Wali</th>')
+    expect(withBolos).toContain('Bolos: hadir sebagian jam')
+  })
+
+  it('shows an explicit message when no day matches the selected statuses', () => {
+    const html = buildStudentAttendancePrintHtml({ ...options, statuses: new Set(['ALFA']) })
+    expect(html).toContain('Tidak ada hari dengan status yang dipilih')
+    expect(html).toContain('<td>1</td>')
   })
 
   it.each([

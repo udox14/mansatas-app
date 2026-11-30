@@ -31,7 +31,7 @@ import {
   getSiswaTidakHadir,
   getSiswaByKelas,
 } from '../actions'
-import { todayWIB, nowWIB, formatTimeWIB } from '@/lib/time'
+import { todayWIB, nowWIB, formatDateWIB, formatTimeWIB } from '@/lib/time'
 import { attendanceSourceLabel, attendanceStatusCode, attendanceStatusLabel } from '@/lib/attendance-status'
 import { downloadAttendanceWorkbook } from '@/lib/attendance-xlsx'
 
@@ -63,7 +63,14 @@ const PRINT_STATUS_OPTIONS: Array<{ code: PrintStatusCode; label: string }> = [
 ]
 const ALL_PRINT_STATUS_CODES = PRINT_STATUS_OPTIONS.map(item => item.code)
 const DEFAULT_PRINT_STATUS_CODES: PrintStatusCode[] = ['S', 'I', 'A']
+const DEFAULT_STUDENT_PRINT_STATUS_CODES: PrintStatusCode[] = ['S', 'I', 'A', 'B']
 const PRINT_STATUS_STORAGE_KEY = 'mansatas_rekap_absensi_print_status_codes'
+
+/** "Senin, 30 November 2026, pukul 10.18 WIB" untuk footer dokumen cetak. */
+function printedAtLabel() {
+  const now = new Date().toISOString()
+  return `${formatDateWIB(now, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, pukul ${formatTimeWIB(now)}`
+}
 
 function normalizePrintStatusCodes(value: unknown): PrintStatusCode[] {
   if (!Array.isArray(value)) return DEFAULT_PRINT_STATUS_CODES
@@ -90,11 +97,14 @@ function formatNamaCetak(value: unknown) {
   // Pertahankan tiga bagian awal nama; bagian sesudahnya cukup memakai inisial.
   if (name.length <= 28 || words.length <= 3) return name
 
-  const initials = words.slice(3)
+  // Gelar (S.Pd., M.Pd.I, S.Ag.) dipertahankan utuh; hanya nama biasa yang disingkat menjadi inisial.
+  const tail = words.slice(3)
+  const initials = tail.filter(word => !/[.,]/.test(word))
     .map(word => `${word.replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase()}.`)
     .filter(part => part !== '.')
     .join('')
-  return [...words.slice(0, 3), initials].filter(Boolean).join(' ')
+  const titles = tail.filter(word => /[.,]/.test(word))
+  return [...words.slice(0, 3), initials, ...titles].filter(Boolean).join(' ')
 }
 
 function printDimensions(paper: PrintPaper, orientation: PrintOrientation) {
@@ -1022,7 +1032,7 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
   const [absencePeriod, setAbsencePeriod] = useState<AbsencePeriod>('hari')
   const [absenceMonth, setAbsenceMonth] = useState(today().slice(0, 7))
   const [collectiveStatusCodes, setCollectiveStatusCodes] = useState<PrintStatusCode[]>(DEFAULT_PRINT_STATUS_CODES)
-  const [studentStatusCodes, setStudentStatusCodes] = useState<PrintStatusCode[]>(ALL_PRINT_STATUS_CODES)
+  const [studentStatusCodes, setStudentStatusCodes] = useState<PrintStatusCode[]>(DEFAULT_STUDENT_PRINT_STATUS_CODES)
   const printStatusCodes = printKind === 'siswa' ? studentStatusCodes : collectiveStatusCodes
   const setPrintStatusCodes = printKind === 'siswa' ? setStudentStatusCodes : setCollectiveStatusCodes
   const [printStatusPreferencesLoaded, setPrintStatusPreferencesLoaded] = useState(false)
@@ -1049,7 +1059,16 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
   const studentRequest = useRef(0)
   const [loadingStudents, setLoadingStudents] = useState(false)
   const isMobile = typeof window !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(window.navigator.userAgent)
-  const resolvedOrientation: PrintOrientation = printKind === 'monitoring' && monitoringMode === 'bulanan' ? 'portrait' : orientation
+  const orientationHint: string | null = printKind === 'monitoring'
+    ? (monitoringMode === 'bulanan'
+      ? 'Portrait otomatis; kolom nama dipadatkan agar hingga 27 tanggal tetap satu halaman.'
+      : 'Landscape otomatis agar nama dan seluruh bulan muat dalam satu lembar.')
+    : printKind === 'kelas' && mode === 'hari'
+      ? 'Portrait otomatis; satu kelas dicetak dalam satu daftar.'
+      : null
+  const resolvedOrientation: PrintOrientation = printKind === 'monitoring'
+    ? (monitoringMode === 'bulanan' ? 'portrait' : 'landscape')
+    : printKind === 'kelas' && mode === 'hari' ? 'portrait' : orientation
 
   useEffect(() => {
     try {
@@ -1327,7 +1346,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
                 setPreviewHtml(null)
                 setError(null)
                 setShowPrintStatusOptions(false)
-                if (choice.kind === 'siswa') setStudentStatusCodes([...ALL_PRINT_STATUS_CODES])
+                if (choice.kind === 'siswa') setStudentStatusCodes([...DEFAULT_STUDENT_PRINT_STATUS_CODES])
                 if (choice.kind === 'tidak-hadir' || choice.kind === 'catatan-guru') {
                   setCollectiveStatusCodes(current => {
                     const absent = current.filter(code => ['S', 'I', 'A'].includes(code))
@@ -1519,11 +1538,11 @@ tr { break-inside: avoid; page-break-inside: avoid; }
           </div>
           <div>
             <Label className="text-xs text-slate-500">Orientasi</Label>
-            <Select value={resolvedOrientation} onValueChange={(v) => setOrientation(v as PrintOrientation)} disabled={printKind === 'monitoring' && monitoringMode === 'bulanan'}>
+            <Select value={resolvedOrientation} onValueChange={(v) => setOrientation(v as PrintOrientation)} disabled={orientationHint !== null}>
               <SelectTrigger className="mt-1 h-9 w-[135px] text-sm"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="portrait">Portrait</SelectItem><SelectItem value="landscape">Landscape</SelectItem></SelectContent>
             </Select>
-            {printKind === 'monitoring' && monitoringMode === 'bulanan' && <p className="mt-1 text-[10px] text-slate-500">Portrait otomatis; kolom nama dipadatkan agar hingga 27 tanggal tetap satu halaman.</p>}
+            {orientationHint && <p className="mt-1 max-w-[220px] text-[10px] text-slate-500">{orientationHint}</p>}
           </div>
         </div>
         <Dialog open={showPrintStatusOptions} onOpenChange={setShowPrintStatusOptions}>
@@ -1740,38 +1759,7 @@ function MonitoringPrintPage({ section, pageBreak, paper, orientation, selectedS
           </tbody>
         </table>
       ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontFamily: PRINT_FONT }}>
-          <colgroup>
-            <col style={{ width: '18pt' }} />
-            <col style={{ width: '42pt' }} />
-            <col />
-            <col style={{ width: '18pt' }} />
-            {months.map((month: any) => <col key={month.month} style={{ width: '72pt' }} />)}
-            <col style={{ width: '78pt' }} />
-          </colgroup>
-          <thead>
-            <tr>
-              <th style={printTh}>Urut</th>
-              <th style={printTh}>NIS</th>
-              <th style={{ ...printTh, letterSpacing: '2pt' }}>Nama</th>
-              <th style={printTh}>JK</th>
-              {months.map((month: any) => <th key={month.month} style={{ ...printTh, fontSize: '7pt' }}>{month.label}</th>)}
-              <th style={printTh}>Total Semester</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row: any) => (
-              <tr key={row.siswa_id} style={{ height: '16pt' }}>
-                <td style={{ ...printTd, textAlign: 'center' }}>{row.urut}</td>
-                <td style={{ ...printTd, textAlign: 'center' }}>{row.nis}</td>
-                <td style={{ ...printTd, fontSize: '8pt', paddingLeft: '4pt' }}>{formatNamaCetak(row.nama_lengkap)}</td>
-                <td style={{ ...printTd, textAlign: 'center' }}>{row.jenis_kelamin}</td>
-                {(row.monthTotals || []).map((item: any) => <td key={item.month} style={{ ...printTd, textAlign: 'center', whiteSpace: 'normal', fontSize: '6.5pt' }}>{compactStatusTotals(item, selectedStatusCodes)}</td>)}
-                <td style={{ ...printTd, textAlign: 'center', whiteSpace: 'normal', fontSize: '6.5pt' }}>{compactStatusTotals(row.semesterTotal, selectedStatusCodes)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SemesterClassTable section={section} paper={paper} orientation={orientation} selectedStatusCodes={selectedStatusCodes} />
       )}
 
       <div style={{ marginTop: '5pt', fontSize: '7pt' }}>
@@ -1779,10 +1767,125 @@ function MonitoringPrintPage({ section, pageBreak, paper, orientation, selectedS
       </div>
 
       <div style={{ marginTop: '8pt', display: 'flex', justifyContent: 'space-between', fontSize: '8pt' }}>
-        <span>Dicetak pada: {formatTimeWIB(new Date().toISOString())}</span>
+        <span>Dicetak pada: {printedAtLabel()}</span>
         <span>Wali Kelas: {section.kelas?.wali_kelas_nama ? formatNamaCetak(section.kelas.wali_kelas_nama) : '................................'}</span>
       </div>
     </div>
+  )
+}
+
+function SemesterClassTable({ section, paper, orientation, selectedStatusCodes }: {
+  section: any
+  paper: PrintPaper
+  orientation: PrintOrientation
+  selectedStatusCodes: PrintStatusCode[]
+}) {
+  const rows = section.rows || []
+  const months = section.months || []
+  const codes = getSelectedPrintStatusOptions(selectedStatusCodes).map(option => option.code)
+  const n = Math.max(codes.length, 1)
+  const startYear = Number(String(section.tglMulai || '').slice(0, 4)) || currentYear()
+  const startMonth = Number(String(section.tglMulai || '').slice(5, 7)) || 1
+  const isFuture = (month: number) => `${month < startMonth ? startYear + 1 : startYear}-${pad2(month)}-01` > today()
+
+  // Lebar kolom angka disesuaikan jumlah status agar kolom nama tetap lega (min. 45 mm).
+  const contentWidth = printDimensions(paper, orientation).width - 14
+  const codeWidth = Math.max(3.4, Math.min(8, (contentWidth - 31 - 45) / ((months.length + 1) * n)))
+  const cellFont = codeWidth >= 7 ? '7.5pt' : codeWidth >= 5.5 ? '6.5pt' : '5.5pt'
+  const numCell = { ...printTd, textAlign: 'center' as const, fontSize: cellFont, padding: '1pt 0' }
+  const head = { ...printTh, fontSize: '7pt', padding: '1pt 0' }
+
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontFamily: PRINT_FONT }}>
+      <colgroup>
+        <col style={{ width: '8mm' }} />
+        <col style={{ width: '16mm' }} />
+        <col />
+        <col style={{ width: '7mm' }} />
+        {Array.from({ length: (months.length + 1) * n }, (_, i) => <col key={i} style={{ width: `${codeWidth}mm` }} />)}
+      </colgroup>
+      <thead>
+        <tr>
+          <th rowSpan={2} style={printTh}>Urut</th>
+          <th rowSpan={2} style={printTh}>NIS</th>
+          <th rowSpan={2} style={{ ...printTh, letterSpacing: '2pt' }}>Nama</th>
+          <th rowSpan={2} style={printTh}>JK</th>
+          {months.map((month: any) => (
+            <th key={month.month} colSpan={n} style={{ ...head, backgroundColor: isFuture(month.month) ? '#e5e7eb' : '#fff' }}>{month.label}</th>
+          ))}
+          <th colSpan={n} style={{ ...head, fontSize: '7.5pt' }}>TOTAL</th>
+        </tr>
+        <tr>
+          {[...months, { month: 0 }].flatMap((month: any) => codes.map(code => (
+            <th key={`${month.month}-${code}`} style={{ ...head, backgroundColor: month.month && isFuture(month.month) ? '#e5e7eb' : '#fff' }}>{code}</th>
+          )))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row: any) => (
+          <tr key={row.siswa_id} style={{ height: '14pt' }}>
+            <td style={{ ...printTd, textAlign: 'center' }}>{row.urut}</td>
+            <td style={{ ...printTd, textAlign: 'center' }}>{row.nis}</td>
+            <td style={{ ...printTd, fontSize: '8pt', paddingLeft: '4pt' }}>{formatNamaCetak(row.nama_lengkap)}</td>
+            <td style={{ ...printTd, textAlign: 'center' }}>{row.jenis_kelamin}</td>
+            {(row.monthTotals || []).flatMap((item: any) => codes.map(code => (
+              <td key={`${item.month}-${code}`} style={{ ...numCell, backgroundColor: isFuture(item.month) ? '#f3f4f6' : undefined }}>
+                {isFuture(item.month) || !item[code] ? '' : item[code]}
+              </td>
+            )))}
+            {codes.map(code => <td key={`total-${code}`} style={{ ...numCell, fontWeight: 700 }}>{row.semesterTotal?.[code] || 0}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function DailyClassTable({ section, selectedStatusCodes }: { section: any; selectedStatusCodes: PrintStatusCode[] }) {
+  const rows: any[] = section.rows || []
+  if (rows.length === 0) {
+    const reason = section.calendarStatus?.reason
+    return (
+      <p style={{ border: PRINT_BORDER, padding: '10pt', fontSize: '10pt', textAlign: 'center' }}>
+        {section.error || `Tidak ada kegiatan belajar pada tanggal ini${reason ? ` (${reason})` : ''}.`}
+      </p>
+    )
+  }
+  const counts = new Map<string, number>()
+  for (const row of rows) counts.set(attendanceStatusCode(row.status_harian), (counts.get(attendanceStatusCode(row.status_harian)) || 0) + 1)
+  const summary = PRINT_STATUS_OPTIONS
+    .filter(option => ['H', 'S', 'I', 'A'].includes(option.code) || (counts.get(option.code) || 0) > 0)
+    .map(option => `${option.label} ${counts.get(option.code) || 0}`)
+    .join('  ·  ')
+  const th = { ...printTh, fontSize: '9pt', padding: '3pt', backgroundColor: '#eee' }
+  const td = { ...printTd, fontSize: '9pt', padding: '2pt 4pt', whiteSpace: 'normal' as const }
+
+  return (
+    <>
+      <p style={{ marginBottom: '6pt', fontSize: '9.5pt' }}>Jumlah siswa {rows.length}  ·  {summary}</p>
+      <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontFamily: PRINT_FONT }}>
+        <colgroup>
+          <col style={{ width: '24pt' }} /><col style={{ width: '34%' }} /><col style={{ width: '70pt' }} /><col style={{ width: '70pt' }} /><col />
+        </colgroup>
+        <thead>
+          <tr>{['No', 'Nama Siswa', 'NISN', 'Status', 'Keterangan'].map(h => <th key={h} style={th}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => {
+            const shown = isSelectedPrintStatus(row.status_harian, selectedStatusCodes)
+            return (
+              <tr key={row.siswa_id}>
+                <td style={{ ...td, textAlign: 'center' }}>{i + 1}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap', overflow: 'hidden' }}>{formatNamaCetak(row.nama_lengkap)}</td>
+                <td style={{ ...td, textAlign: 'center' }}>{row.nisn || '-'}</td>
+                <td style={{ ...td, textAlign: 'center' }}>{shown ? attendanceStatusLabel(row.status_harian) : ''}</td>
+                <td style={td}>{shown ? row.keterangan || '' : ''}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </>
   )
 }
 
@@ -1833,23 +1936,7 @@ function PrintHeader({ title, subtitle, orientation }: { title: string; subtitle
 
 function PrintKelas({ data, mode, tanggal, tglMulai, tglSelesai, paper, orientation, selectedStatusCodes }: any) {
   const sections = data.sections || []
-  const maxSlots = orientation === 'landscape' ? 6 : 3
-  const pages = mode !== 'hari' ? sections : sections.flatMap((section: any) => {
-    const slots = section.slots || []
-    if (slots.length <= maxSlots) return [section]
-    const result: any[] = []
-    for (let start = 0; start < slots.length; start += maxSlots) {
-      const pageSlots = slots.slice(start, start + maxSlots)
-      const slotIds = new Set(pageSlots.map((slot: any) => slot.id))
-      result.push({
-        ...section,
-        slots: pageSlots,
-        slotPart: `Jam ${pageSlots[0]?.id}-${pageSlots[pageSlots.length - 1]?.id}`,
-        rows: (section.rows || []).map((row: any) => ({ ...row, cells: (row.cells || []).filter((cell: any) => slotIds.has(cell.jam_ke)) })),
-      })
-    }
-    return result
-  })
+  const pages = sections
   return (
     <>
       {pages.map((section: any, idx: number) => (
@@ -1860,30 +1947,7 @@ function PrintKelas({ data, mode, tanggal, tglMulai, tglSelesai, paper, orientat
             orientation={orientation}
           />
           {mode === 'hari' ? (
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
-              <thead>
-                <tr>
-                  {['No', 'Nama Siswa', 'NISN', ...(section.slots || []).map((s: any) => `Jam ${s.id}`), 'Status Final', 'Sumber', 'Blok', 'Alasan', 'Keterangan'].map(h => (
-                    <th key={h} style={{ border: '1px solid #000', padding: 4, background: '#eee' }}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {(section.rows || []).map((row: any, i: number) => (
-                  <tr key={row.siswa_id}>
-                    <td style={{ border: '1px solid #000', padding: 4, textAlign: 'center' }}>{i + 1}</td>
-                    <td style={{ border: '1px solid #000', padding: 4 }}>{formatNamaCetak(row.nama_lengkap)}</td>
-                    <td style={{ border: '1px solid #000', padding: 4 }}>{row.nisn || '-'}</td>
-                    {row.cells.map((cell: any) => <td key={cell.jam_ke} style={{ border: '1px solid #000', padding: 4, textAlign: 'center' }}>{isSelectedPrintStatus(cell.status, selectedStatusCodes) ? statusStyle(cell.status).label : ''}</td>)}
-                    <td style={{ border: '1px solid #000', padding: 4, textAlign: 'center' }}>{isSelectedPrintStatus(row.status_harian, selectedStatusCodes) ? attendanceStatusLabel(row.status_harian) : ''}</td>
-                    <td style={{ border: '1px solid #000', padding: 4 }}>{isSelectedPrintStatus(row.status_harian, selectedStatusCodes) ? attendanceSourceLabel(row.sumber_status) : ''}</td>
-                    <td style={{ border: '1px solid #000', padding: 4, textAlign: 'center' }}>{isSelectedPrintStatus(row.status_harian, selectedStatusCodes) ? `${row.submitted_blok || 0}/${row.total_blok || 0}` : ''}</td>
-                    <td style={{ border: '1px solid #000', padding: 4 }}>{isSelectedPrintStatus(row.status_harian, selectedStatusCodes) ? row.status_reason || '-' : ''}</td>
-                    <td style={{ border: '1px solid #000', padding: 4 }}>{isSelectedPrintStatus(row.status_harian, selectedStatusCodes) ? row.keterangan || '-' : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <DailyClassTable section={section} selectedStatusCodes={selectedStatusCodes} />
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
               <thead>
@@ -1916,7 +1980,16 @@ function PrintKelas({ data, mode, tanggal, tglMulai, tglSelesai, paper, orientat
             </table>
           )}
           <p style={{ marginTop: 6, fontSize: 9 }}>Legenda: {selectedStatusLegend(selectedStatusCodes)}.</p>
-          <p style={{ marginTop: 12, textAlign: 'right', fontSize: 10 }}>Dicetak pada {formatTimeWIB(new Date().toISOString())}</p>
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: 10, breakInside: 'avoid' }}>
+            <span style={{ fontSize: 9 }}>Dicetak pada {printedAtLabel()}</span>
+            {mode === 'hari' && (
+              <div style={{ textAlign: 'center' }}>
+                <div>Wali Kelas,</div>
+                <div style={{ height: '36pt' }} />
+                <div style={{ fontWeight: 700, borderTop: '1pt solid #000', paddingTop: 2 }}>{section.kelas?.wali_kelas_nama ? section.kelas.wali_kelas_nama : '................................'}</div>
+              </div>
+            )}
+          </div>
         </div>
       ))}
     </>
@@ -2010,7 +2083,7 @@ function PrintTidakHadir({ data, tglMulai, tglSelesai, paper, orientation, selec
             <p style={{ border: PRINT_BORDER, padding: '10pt', fontSize: '10pt', textAlign: 'center' }}>Tidak ada data siswa tidak hadir pada periode dan status yang dipilih.</p>
           )}
           <div style={{ marginTop: '18pt', display: 'flex', justifyContent: 'space-between', fontSize: '9pt' }}>
-            <span>Dicetak pada: {formatTimeWIB(new Date().toISOString())}</span>
+            <span>Dicetak pada: {printedAtLabel()}</span>
             <span>Mengetahui, Wali Kelas / Petugas</span>
           </div>
         </div>
@@ -2120,7 +2193,7 @@ function PrintCatatanAbsenGuru({ data, tglMulai, tglSelesai, paper, orientation,
             <p style={{ border: PRINT_BORDER, padding: '10pt', fontSize: '10pt', textAlign: 'center' }}>Tidak ada catatan absen oleh guru pada periode dan status yang dipilih.</p>
           )}
           <div style={{ marginTop: '18pt', display: 'flex', justifyContent: 'space-between', fontSize: '9pt' }}>
-            <span>Dicetak pada: {formatTimeWIB(new Date().toISOString())}</span>
+            <span>Dicetak pada: {printedAtLabel()}</span>
             <span>Mengetahui, Wali Kelas / Petugas</span>
           </div>
         </div>

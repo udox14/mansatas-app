@@ -1012,6 +1012,13 @@ export async function getCetakMonitoringSiswa(params: {
 
 export async function getWaliKelasForSiswa(siswaId: string) {
   const db = await getDB()
+  const user = await getCurrentUser()
+  if (!user) return null
+  const scope = await getRekapScope(db, user.id)
+  if (!scope.isAdmin) {
+    const owner = await db.prepare('SELECT kelas_id FROM siswa WHERE id = ?').bind(siswaId).first<{ kelas_id: string }>()
+    if (!owner?.kelas_id || !scope.allowedClassIds.includes(owner.kelas_id)) return null
+  }
   const row = await db.prepare(`
     SELECT u.nama_lengkap as wali_kelas_nama
     FROM siswa s

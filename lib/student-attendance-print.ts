@@ -1,4 +1,4 @@
-import { attendanceSourceLabel, attendanceStatusLabel } from '@/lib/attendance-status'
+import { attendanceStatusLabel } from '@/lib/attendance-status'
 
 export const STUDENT_PRINT_STATUSES = ['HADIR', 'BOLOS', 'SAKIT', 'IZIN', 'ALFA', 'PERLU KONFIRMASI WALI', 'BELUM ADA INPUT', 'BELUM_ADA_DATA'] as const
 export type StudentPrintStatus = typeof STUDENT_PRINT_STATUSES[number]
@@ -8,6 +8,8 @@ export type StudentAttendancePrintData = {
   days?: Array<{
     tanggal: string; hariNama: string; statusHari: string; totalBlok: number; submittedBlok?: number
     sumberStatus?: string; statusReason?: string
+    /** Catatan gabungan (wali kelas, guru, perizinan). Bila ada, dipakai menggantikan catatan per blok. */
+    keterangan?: string
     detail: Array<{ nama_mapel: string; status: string; jam_ke_mulai: number; jam_ke_selesai: number; catatan?: string | null }>
   }>
   summary?: { hadir: number; parsial: number; sakit: number; izin: number; alfa: number; perlu_konfirmasi_wali?: number; belum_ada_input?: number; belum_ada_data?: number }
@@ -16,6 +18,40 @@ export type StudentAttendancePrintData = {
 
 export function escapeHtml(value: unknown) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  HADIR: 'Hadir', BOLOS: 'Bolos', SAKIT: 'Sakit', IZIN: 'Izin', ALFA: 'Alfa',
+  'PERLU KONFIRMASI WALI': 'Perlu Keputusan Wali', 'BELUM ADA INPUT': 'Belum Ada Input', BELUM_ADA_DATA: 'Belum Lengkap',
+}
+
+/** Definisi hanya untuk status yang memerlukan penjelasan; Sakit, Izin, Alfa sudah jelas. */
+const STATUS_DEFINITION: Record<string, string> = {
+  BOLOS: 'Bolos: hadir sebagian jam, lalu alfa di sebagian jam',
+  'PERLU KONFIRMASI WALI': 'Perlu Keputusan Wali: ada campuran alfa, sakit, dan/atau izin dalam satu hari',
+  'BELUM ADA INPUT': 'Belum Ada Input: belum ada satu pun blok jam yang disubmit',
+  BELUM_ADA_DATA: 'Belum Lengkap: absensi harian belum selesai diinput semua guru',
+}
+
+function jamLabel(start: number, end: number) {
+  return end > start ? `J${start}–${end}` : `J${start}`
+}
+
+/** Ringkas: kelompokkan blok tidak hadir per status, mis. "Sakit: Fikih (J4–5), Matematika (J6–8)". */
+function absenceDetail(day: NonNullable<StudentAttendancePrintData['days']>[number]) {
+  const groups = new Map<string, string[]>()
+  for (const item of day.detail) {
+    if (item.status === 'HADIR') continue
+    const list = groups.get(item.status) || []
+    list.push(`${escapeHtml(item.nama_mapel)} (${jamLabel(item.jam_ke_mulai, item.jam_ke_selesai)})`)
+    groups.set(item.status, list)
+  }
+  const lines = Array.from(groups, ([status, items]) => `${escapeHtml(STATUS_LABEL[status] || status)}: ${items.join(', ')}`)
+
+  const perBlockNotes = Array.from(new Set(day.detail.filter(item => item.status !== 'HADIR').map(item => item.catatan).filter(Boolean) as string[]))
+  const notes = day.keterangan ? [day.keterangan] : perBlockNotes
+  if (notes.length > 0) lines.push(`<em>${notes.map(escapeHtml).join(' | ')}</em>`)
+  return lines.join('<br/>') || '-'
 }
 
 export function buildStudentAttendancePrintHtml(options: {
@@ -41,10 +77,6 @@ export function buildStudentAttendancePrintHtml(options: {
   const nowStr = generatedAt.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   const tglTtd = generatedAt.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'long', year: 'numeric' })
 
-  const statusLabel: Record<string, string> = {
-    HADIR: 'Hadir', BOLOS: 'Bolos', SAKIT: 'Sakit', IZIN: 'Izin', ALFA: 'Alfa', 'PERLU KONFIRMASI WALI': 'Perlu Keputusan Wali', 'BELUM ADA INPUT': 'Belum Ada Input', BELUM_ADA_DATA: 'Belum Lengkap'
-  }
-
   const namaMeta  = siswaMeta?.nama || '-'
   const nisnMeta  = siswaMeta?.nisn || '-'
   const nisMeta   = siswaMeta?.nis_lokal || '-'
@@ -53,28 +85,36 @@ export function buildStudentAttendancePrintHtml(options: {
 
   const TD = 'border:1px solid #555;padding:3px 5px;vertical-align:top;'
 
-  // Baris tabel detail per hari
-  const tableRows = days.map((day, i) => {
-    const detailStr = day.detail.length > 0
-      ? day.detail.map(d =>
-          `${escapeHtml(d.nama_mapel)} (Jam ${d.jam_ke_mulai}${d.jam_ke_selesai > d.jam_ke_mulai ? '\u2013' + d.jam_ke_selesai : ''}):` +
-          ` ${escapeHtml(statusLabel[d.status] || d.status)}` +
-          `${d.catatan ? ' — ' + escapeHtml(d.catatan) : ''}`
-        ).join('<br/>')
-      : 'Hadir semua jam'
+  // Satu baris per hari: tanggal, status, keterangan ringkas.
+  const tableRows = days.length > 0
+    ? days.map((day, i) => `<tr style="background:${i % 2 === 0 ? '#fff' : '#f5f5f5'}">
+      <td style="${TD}text-align:center;width:26px">${i + 1}</td>
+      <td style="${TD}width:118px;white-space:nowrap">${escapeHtml(day.hariNama)}, ${fmtTglShort(day.tanggal)}</td>
+      <td style="${TD}width:76px;text-align:center">${escapeHtml(attendanceStatusLabel(day.statusHari))}</td>
+      <td style="${TD}font-size:9pt;line-height:1.45">${absenceDetail(day)}</td>
+    </tr>`).join('')
+    : `<tr><td colspan="4" style="${TD}text-align:center;padding:10px">Tidak ada hari dengan status yang dipilih pada periode ini.</td></tr>`
 
-    return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f5f5f5'}">
-      <td style="${TD}text-align:center;width:24px">${i + 1}</td>
-      <td style="${TD}width:24px;text-align:center">${new Date(day.tanggal + 'T00:00:00').getDate()}</td>
-      <td style="${TD}width:44px">${escapeHtml(day.hariNama)}</td>
-      <td style="${TD}width:70px">${fmtTglShort(day.tanggal)}</td>
-      <td style="${TD}width:45px;text-align:center">${day.submittedBlok || 0}/${day.totalBlok}</td>
-      <td style="${TD}width:70px">${escapeHtml(attendanceStatusLabel(day.statusHari))}</td>
-      <td style="${TD}width:70px">${escapeHtml(attendanceSourceLabel(day.sumberStatus))}</td>
-      <td style="${TD}font-size:8.5px">${escapeHtml(day.statusReason || '-')}</td>
-      <td style="${TD}font-size:8.5px;line-height:1.5">${detailStr}</td>
-    </tr>`
-  }).join('')
+  // Ringkasan: status inti selalu tampil; status alur kerja hanya bila ada isinya.
+  const extraSummary = [
+    { label: 'Perlu Keputusan Wali', value: summary?.perlu_konfirmasi_wali ?? 0 },
+    { label: 'Belum Ada Input', value: summary?.belum_ada_input ?? 0 },
+    { label: 'Belum Lengkap', value: summary?.belum_ada_data ?? 0 },
+  ].filter(item => item.value > 0)
+  const summaryItems = [
+    { label: 'Hadir', value: summary?.hadir ?? 0 },
+    { label: 'Sakit', value: summary?.sakit ?? 0 },
+    { label: 'Izin', value: summary?.izin ?? 0 },
+    { label: 'Alfa', value: summary?.alfa ?? 0 },
+    { label: 'Bolos', value: summary?.parsial ?? 0 },
+    ...extraSummary,
+  ]
+
+  const shownStatuses = new Set(days.map(day => day.statusHari))
+  const definitions = Object.keys(STATUS_DEFINITION).filter(status => shownStatuses.has(status))
+  const keterangan = definitions.length > 0
+    ? `<div class="keterangan"><p><strong>Keterangan:</strong></p>${definitions.map(status => `<p>${escapeHtml(STATUS_DEFINITION[status])}</p>`).join('')}</div>`
+    : '<div class="keterangan"></div>'
 
   // Dapatkan origin untuk URL absolut gambar kopsurat
   const origin = options.origin
@@ -82,7 +122,7 @@ export function buildStudentAttendancePrintHtml(options: {
   const base = printPaper === 'A4' ? { width: 210, height: 297 } : { width: 215, height: 330 }
   const page = printOrientation === 'portrait' ? base : { width: base.height, height: base.width }
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
-<title>Rekap Absensi \u2014 ${escapeHtml(namaMeta)}</title>
+<title>Rekap Absensi — ${escapeHtml(namaMeta)}</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: #000; background: #fff; }
@@ -93,9 +133,6 @@ export function buildStudentAttendancePrintHtml(options: {
 
   /* KOP */
   .kop-img { width: 100%; display: block; margin-bottom: 8pt; }
-
-  /* GARIS BAWAH KOP */
-  .kop-line { border-top: 2pt solid #000; margin-bottom: 10pt; }
 
   /* JUDUL */
   .judul { text-align: center; margin-bottom: 10pt; }
@@ -114,15 +151,17 @@ export function buildStudentAttendancePrintHtml(options: {
   .summary-table th { font-weight: bold; background: #eee; }
 
   /* TABEL HARIAN */
-  table.main { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  table.main { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  table.main thead { display: table-header-group; }
+  table.main tr { break-inside: avoid; page-break-inside: avoid; }
   table.main thead tr { background: #ddd; }
   table.main thead th { border: 1px solid #555; padding: 4pt 4pt; font-weight: bold; text-align: center; }
   table.main tbody td { border: 1px solid #888; padding: 2.5pt 4pt; vertical-align: top; }
 
   /* FOOTER */
-  .footer { margin-top: 14pt; display: flex; justify-content: space-between; align-items: flex-end; font-size: 10pt; }
+  .footer { margin-top: 14pt; display: flex; justify-content: space-between; align-items: flex-end; font-size: 9pt; break-inside: avoid; }
   .footer .keterangan p { margin-bottom: 1.5pt; }
-  .footer .ttd { text-align: center; }
+  .footer .ttd { text-align: center; font-size: 10pt; }
   .footer .ttd-space { height: 44pt; }
   .footer .ttd-nama { font-weight: bold; border-top: 1pt solid #000; padding-top: 2pt; }
 
@@ -145,58 +184,32 @@ export function buildStudentAttendancePrintHtml(options: {
     <tr><td>NISN</td><td>:</td><td>${escapeHtml(nisnMeta)}</td></tr>
     <tr><td>NIS Lokal</td><td>:</td><td>${escapeHtml(nisMeta)}</td></tr>
     <tr><td>Kelas</td><td>:</td><td>${escapeHtml(kelasMeta)}</td></tr>
-    <tr><td>Total Hari Efektif</td><td>:</td><td>${totalHari || days.length} hari</td></tr>
+    <tr><td>Total Hari Efektif</td><td>:</td><td>${totalHari ?? allDays.length} hari</td></tr>
   </table>
 
   <table class="summary-table">
     <thead>
-      <tr>
-        <th>Hadir</th><th>Bolos</th><th>Sakit</th><th>Izin</th><th>Alfa</th><th>Perlu Keputusan Wali</th><th>Belum Ada Input</th><th>Belum Lengkap</th><th>Total Hari</th>
-      </tr>
+      <tr>${summaryItems.map(item => `<th>${item.label}</th>`).join('')}</tr>
     </thead>
     <tbody>
-      <tr>
-        <td>${summary?.hadir ?? 0}</td>
-        <td>${summary?.parsial ?? 0}</td>
-        <td>${summary?.sakit ?? 0}</td>
-        <td>${summary?.izin ?? 0}</td>
-        <td>${summary?.alfa ?? 0}</td>
-        <td>${summary?.perlu_konfirmasi_wali ?? 0}</td>
-        <td>${summary?.belum_ada_input ?? 0}</td>
-        <td>${summary?.belum_ada_data ?? 0}</td>
-        <td>${days.length}</td>
-      </tr>
+      <tr>${summaryItems.map(item => `<td>${item.value}</td>`).join('')}</tr>
     </tbody>
   </table>
 
   <table class="main">
     <thead>
       <tr>
-        <th style="width:24px">No</th>
-        <th style="width:24px">Tgl</th>
-        <th style="width:44px">Hari</th>
-        <th style="width:70px">Tanggal</th>
-        <th style="width:45px">Blok Disubmit</th>
-        <th style="width:70px">Status</th>
-        <th style="width:70px">Sumber</th>
-        <th>Alasan</th>
-        <th>Detail Ketidakhadiran</th>
+        <th style="width:26px">No</th>
+        <th style="width:118px">Hari, Tanggal</th>
+        <th style="width:76px">Status</th>
+        <th>Keterangan</th>
       </tr>
     </thead>
     <tbody>${tableRows}</tbody>
   </table>
 
   <div class="footer">
-    <div class="keterangan">
-      <p><strong>Keterangan:</strong></p>
-      <p>Hadir: Hadir semua blok jam pelajaran</p>
-      <p>Bolos: Hadir sebagian jam, lalu alfa di sebagian jam</p>
-      <p>Perlu Keputusan Wali: Ada campuran alfa, sakit, dan/atau izin dalam satu hari</p>
-      <p>Belum Ada Input: Belum ada satu pun blok jam yang disubmit</p>
-      <p>Belum Lengkap: Absensi harian belum selesai diinput semua guru</p>
-      <p>Sakit / Izin: Tidak hadir dengan keterangan</p>
-      <p>Alfa: Tidak hadir tanpa keterangan</p>
-    </div>
+    ${keterangan}
     <div class="ttd">
       <p>Tasikmalaya, ${tglTtd}</p>
       <p style="margin-top:2pt">Wali Kelas,</p>

@@ -35,11 +35,14 @@ function formatNamaCetak(value: unknown) {
   if (words.length === 0) return '-'
   const name = words.join(' ')
   if (name.length <= 28 || words.length <= 3) return name
-  const initials = words.slice(3)
+  // Gelar (S.Pd., M.Pd.I, S.Ag.) dipertahankan utuh; hanya nama biasa yang disingkat menjadi inisial.
+  const tail = words.slice(3)
+  const initials = tail.filter(word => !/[.,]/.test(word))
     .map(word => `${word.replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase()}.`)
     .filter(part => part !== '.')
     .join('')
-  return [...words.slice(0, 3), initials].filter(Boolean).join(' ')
+  const titles = tail.filter(word => /[.,]/.test(word))
+  return [...words.slice(0, 3), initials, ...titles].filter(Boolean).join(' ')
 }
 
 function monitoringRows(section: any, codes: PrintStatusCode[]) {
