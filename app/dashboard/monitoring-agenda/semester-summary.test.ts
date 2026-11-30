@@ -105,6 +105,14 @@ describe('buildSemesterStatistics', () => {
     ]), semesterMonths(2026, 'ganjil'), 'excused_penalized', 'name_asc')
     // sakit: 0% (tanpa alfa) tetap masuk karena di bawah ambang, tetapi guru beralfa (67%) naik ke atas.
     expect(buildSemesterStatistics(mixed, 90).perhatian.map(teacher => teacher.guruId)).toEqual(['alfa', 'sakit'])
+
+    // Alfa terbanyak di paling atas, meski performanya lebih tinggi dari yang beralfa lebih sedikit.
+    const ranked = summarizeSemester(buildSemesterTeacherData([
+      s('few', '2026-07-06', 'ALFA'), s('few', '2026-07-07', 'ALFA'),
+      s('many', '2026-07-06', 'ALFA'), s('many', '2026-07-07', 'ALFA'), s('many', '2026-07-08', 'ALFA'),
+      ...Array.from({ length: 5 }, (_, i) => s('many', `2026-07-${10 + i}`, 'TEPAT_WAKTU')),
+    ]), semesterMonths(2026, 'ganjil'), 'excused_penalized', 'name_asc')
+    expect(buildSemesterStatistics(ranked, 90).perhatian.map(teacher => [teacher.guruId, teacher.alfa])).toEqual([['many', 3], ['few', 2]])
     expect(buildSemesterStatistics(summary, 0).perhatian).toEqual([])
   })
 })

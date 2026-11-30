@@ -154,7 +154,7 @@ export const PERFORMANCE_BANDS = [
  * tertinggi: peringkat teratas, tetapi seri di batas peringkat tidak dipotong
  * (mis. 10 guru dengan 100% semuanya tampil).
  * perhatian: semua guru dengan performa di bawah ambang (sama dengan yang diberi warna),
- * tanpa batas jumlah. Yang punya alfa diurutkan di atas, lalu performa terendah.
+ * tanpa batas jumlah. Diurutkan dari alfa terbanyak, lalu performa terendah.
  */
 export function buildSemesterStatistics(
   summary: ReturnType<typeof summarizeSemester>,
@@ -186,7 +186,7 @@ export function buildSemesterStatistics(
     })(),
     perhatian: [...teachers]
       .filter(teacher => teacher.performa < threshold)
-      .sort((a, b) => Number(b.alfa > 0) - Number(a.alfa > 0) || a.performa - b.performa || b.alfa - a.alfa || byName(a, b)),
+      .sort((a, b) => b.alfa - a.alfa || a.performa - b.performa || byName(a, b)),
   }
 }
 

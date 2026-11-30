@@ -1,6 +1,6 @@
 // Dokumen cetak rekap kehadiran guru per semester (rekap + statistik).
 // Dirender di preview dan disalin ke jendela cetak oleh TabCetak.
-import { formatTimeWIB, nowWIB } from '@/lib/time'
+import { formatDateWIB, formatTimeWIB, nowWIB } from '@/lib/time'
 import { PERFORMANCE_POLICY_LABELS, type PerformancePolicy } from '../print-summary'
 import {
   isBelowThreshold,
@@ -76,9 +76,11 @@ function Letterhead({ title, periodLabel, scopeLabel }: { title: string; periodL
 }
 
 function Footer() {
+  const now = new Date().toISOString()
+  const tanggal = formatDateWIB(now, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   return (
     <div style={{ marginTop: '8pt', display: 'flex', justifyContent: 'space-between', gap: '8pt', fontSize: '7pt', color: '#475569' }}>
-      <span>Dicetak pada {formatTimeWIB(new Date().toISOString())}</span>
+      <span>Dicetak pada {tanggal}, pukul {formatTimeWIB(now)}</span>
       <span>MANSATAS App {nowWIB().getUTCFullYear()}</span>
     </div>
   )
