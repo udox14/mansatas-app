@@ -175,9 +175,9 @@ export const APP_MODULES: ModuleItem[] = [
     summary: 'Pemantauan realtime keterlaksanaan jam mengajar serta riwayat kehadiran guru oleh guru piket dan pimpinan.',
     description: 'Memastikan seluruh jam pelajaran terisi oleh guru yang bertugas atau ditangani oleh guru delegasi/piket jika guru utama berhalangan, dengan riwayat bulanan Izin/Sakit/Alfa dan rincian status per guru.',
     roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru_piket'],
-    keyFeatures: ['Status kelas kosong vs terisi', 'Pendelegasian tugas guru berhalangan', 'Cuti dikeluarkan dari target agenda dan performa guru utama', 'Riwayat Izin, Sakit, Alfa, dan Cuti bulanan dengan filter status', 'Agenda per guru menampilkan sesi, sumber status, dan keterangan', 'Cetak rekap piket harian'],
-    inputs: ['Laporan keterlambatan/kekosongan kelas', 'Penugasan guru piket pengganti'],
-    outputs: ['Laporan jurnal piket harian', 'Notifikasi ke pimpinan'],
+    keyFeatures: ['Status kelas kosong vs terisi', 'Pendelegasian tugas guru berhalangan', 'Cuti dikeluarkan dari target agenda dan performa guru utama', 'Riwayat Izin, Sakit, Alfa, dan Cuti bulanan dengan filter status', 'Agenda per guru menampilkan sesi, sumber status, dan keterangan', 'Cetak rekap piket harian', 'Cetak rekap per semester berupa cover, tabel rekap per guru (dengan performa per bulan, nama guru satu baris), dan halaman statistik, bukan log sesi', 'Dua mode cetak semester: Pimpinan (nama guru di bawah ambang diberi warna, ada bagian Perlu perhatian) dan Grup guru (tanpa pewarnaan dan tanpa Perlu perhatian)', 'Urutan rekap dan ambang performa minimal tanpa warna dapat diatur saat mencetak'],
+    inputs: ['Laporan keterlambatan/kekosongan kelas', 'Penugasan guru piket pengganti', 'Pilihan tahun ajaran, semester, mode dokumen, urutan, dan ambang performa untuk cetak semester'],
+    outputs: ['Laporan jurnal piket harian', 'Notifikasi ke pimpinan', 'Rekap dan statistik kehadiran guru per semester (Pimpinan / Grup guru)'],
   },
 
   {

@@ -28,6 +28,7 @@ import {
   splitTeachingSlotsByExceptions,
 } from '@/lib/kalender-pendidikan'
 import { currentTimeWIB, nowWIBISO, todayWIB } from '@/lib/time'
+import { buildSemesterTeacherData, semesterRange, type SemesterName, type SemesterTeacherData } from './semester-summary'
 import { filterAndCountTeacherAttendanceHistory, type TeacherAttendanceHistoryFilter, type TeacherAttendanceHistoryStatus } from '@/lib/teacher-attendance-history'
 
 export type { ForgottenAgendaRequestStatus } from '@/lib/agenda-forgotten'
@@ -1355,6 +1356,33 @@ export async function getDataCetakLaporan(
   const result = await db.prepare(sql).bind(...params).all<any>()
   return result.results || []
   */
+}
+
+// ============================================================
+// 5b. DATA CETAK SEMESTER (agregat per guru per bulan)
+//     Memakai sumber kebenaran yang sama dengan REKAP dan CETAK bulanan,
+//     tetapi hanya mengirim hitungan ringkas ke klien (bukan log sesi).
+// ============================================================
+export async function getDataCetakSemester(
+  tahunAwal: number,
+  semester: SemesterName,
+  guruId?: string,
+  kelasId?: string
+): Promise<{ error: string | null; data: SemesterTeacherData[] }> {
+  const user = await getCurrentUser()
+  if (!user) throw new Error('Unauthorized')
+  if (!Number.isInteger(tahunAwal) || tahunAwal < 2000 || tahunAwal > 2100) return { error: 'Tahun ajaran tidak valid.', data: [] }
+  if (semester !== 'ganjil' && semester !== 'genap') return { error: 'Semester tidak valid.', data: [] }
+
+  const db = await getDB()
+  const ta = await db.prepare(
+    'SELECT id, jam_pelajaran FROM tahun_ajaran WHERE nama LIKE ? AND semester = ? LIMIT 1'
+  ).bind(`${tahunAwal}/%`, semester === 'ganjil' ? 1 : 2).first<{ id: string; jam_pelajaran: string | null }>()
+  if (!ta) return { error: `Tahun ajaran ${tahunAwal}/${tahunAwal + 1} semester ${semester} belum terdaftar.`, data: [] }
+
+  const range = semesterRange(tahunAwal, semester)
+  const sessions = await getCanonicalTeacherSessions(db, ta, range.start, range.end, { guruId, kelasId })
+  return { error: null, data: buildSemesterTeacherData(sessions) }
 }
 
 // ============================================================

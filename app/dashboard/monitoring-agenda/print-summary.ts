@@ -76,16 +76,16 @@ function compareSessions(a: AgendaPrintSession, b: AgendaPrintSession) {
     || a.nomor_kelas - b.nomor_kelas
 }
 
-function compareTeacherName(a: TeacherAttendanceSummary, b: TeacherAttendanceSummary) {
+function compareTeacherName(a: { guruNama: string }, b: { guruNama: string }) {
   return a.guruNama.localeCompare(b.guruNama, 'id-ID')
 }
 
-export function sortTeacherAttendance(
-  teachers: TeacherAttendanceSummary[],
+export function sortTeacherAttendance<T extends AttendanceCounts & { guruId: string; guruNama: string }>(
+  teachers: T[],
   sort: TeacherAttendanceSort,
 ) {
   const compareBy = (key: 'performa' | 'hadir' | 'izin' | 'sakit' | 'alfa', direction: 1 | -1) =>
-    (a: TeacherAttendanceSummary, b: TeacherAttendanceSummary) => direction * (a[key] - b[key]) || compareTeacherName(a, b)
+    (a: T, b: T) => direction * (a[key] - b[key]) || compareTeacherName(a, b)
 
   const comparator = sort === 'performance_asc' ? compareBy('performa', 1)
     : sort === 'performance_desc' ? compareBy('performa', -1)

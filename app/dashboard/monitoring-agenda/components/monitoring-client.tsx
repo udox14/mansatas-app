@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import {
   getMonitoringHarian, getMonitoringHarianSlots, getRekapKehadiranGuru,
-  editAgendaStatus, batchEditAgendaStatus, getDataCetakLaporan,
+  editAgendaStatus, batchEditAgendaStatus, getDataCetakLaporan, getDataCetakSemester,
   getMonitoringPiketHarian, editAgendaPiketStatus,
   getForgottenAgendaRequests, reviewForgottenAgendaRequest,
   type ForgottenAgendaRequestStatus,
@@ -35,6 +35,17 @@ import {
   type TeacherAttendanceSort,
   type TeacherAttendanceSummary,
 } from '../print-summary'
+import {
+  buildSemesterStatistics,
+  clampThreshold,
+  defaultSortForMode,
+  semesterLabel,
+  semesterMonths,
+  summarizeSemester,
+  type SemesterMode,
+  type SemesterTeacherData,
+} from '../semester-summary'
+import { SemesterPrintDocument } from './semester-print-document'
 import { todayWIB, nowWIB, formatTimeWIB } from '@/lib/time'
 import { AgendaHistory } from './agenda-history'
 import { StudentAttendanceLabel } from './student-attendance-label'
@@ -1113,6 +1124,9 @@ function TabCetak({ filterOptions }: { filterOptions: MonitoringClientProps['fil
   const [kelasId, setKelasId] = useState('')
   const [performancePolicy, setPerformancePolicy] = useState<PerformancePolicy | ''>('')
   const [teacherSort, setTeacherSort] = useState<TeacherAttendanceSort>('name_asc')
+  const [semesterMode, setSemesterMode] = useState<SemesterMode>('pimpinan')
+  const [threshold, setThreshold] = useState('90')
+  const [semesterData, setSemesterData] = useState<SemesterTeacherData[] | null>(null)
   const [excludedTeacherIds, setExcludedTeacherIds] = useState<string[]>([])
   const [excludeDialogOpen, setExcludeDialogOpen] = useState(false)
   const [excludeSearch, setExcludeSearch] = useState('')
@@ -1126,6 +1140,16 @@ function TabCetak({ filterOptions }: { filterOptions: MonitoringClientProps['fil
   }), [bulan, periodMode, semester, tahun, tahunAjaran, tanggal, tglMulai, tglSelesai])
   const periodLabel = agendaPeriodLabel(periodMode, range, bulan, tahunAjaran, semester)
   const isMonthlyPackage = scope === 'semua_guru' && periodMode === 'bulan'
+  const isSemester = periodMode === 'semester'
+  const needsPolicy = isMonthlyPackage || isSemester
+  const semesterYear = Number(tahunAjaran)
+  const thresholdValue = clampThreshold(Number(threshold))
+  const semesterSummary = useMemo(() => {
+    if (!isSemester || !semesterData) return null
+    const months = semesterMonths(semesterYear, semester)
+    const summary = summarizeSemester(semesterData, months, performancePolicy || 'excused_not_penalized', teacherSort, scope === 'semua_guru' ? new Set(excludedTeacherIds) : new Set())
+    return { months, summary, stats: buildSemesterStatistics(summary, thresholdValue) }
+  }, [excludedTeacherIds, isSemester, performancePolicy, scope, semester, semesterData, semesterYear, teacherSort, thresholdValue])
   const selectedGuru = filterOptions.guru.find(guru => guru.id === guruId)?.nama || ''
   const selectedKelas = filterOptions.kelas.find(kelas => kelas.id === kelasId)?.label || ''
   const guruNamaMap = new Map(filterOptions.guru.map(guru => [guru.id, guru.nama]))
@@ -1146,6 +1170,7 @@ function TabCetak({ filterOptions }: { filterOptions: MonitoringClientProps['fil
 
   const resetData = () => {
     setData([])
+    setSemesterData(null)
     setPesan(null)
   }
 
@@ -1155,7 +1180,7 @@ function TabCetak({ filterOptions }: { filterOptions: MonitoringClientProps['fil
   }, [])
 
   const handleLoad = async () => {
-    if (isMonthlyPackage && !performancePolicy) {
+    if (needsPolicy && !performancePolicy) {
       setPesan({ tipe: 'error', teks: 'Pilih cara penghitungan performa terlebih dahulu.' })
       return
     }
@@ -1170,6 +1195,20 @@ function TabCetak({ filterOptions }: { filterOptions: MonitoringClientProps['fil
     setIsLoading(true)
     setPesan(null)
     try {
+      if (isSemester) {
+        const result = await getDataCetakSemester(
+          semesterYear,
+          semester,
+          scope === 'per_guru' ? guruId : undefined,
+          scope === 'per_kelas' ? kelasId : undefined,
+        )
+        setData([])
+        setSemesterData(result.error ? null : result.data)
+        if (result.error) setPesan({ tipe: 'error', teks: result.error })
+        else if (result.data.length === 0) setPesan({ tipe: 'error', teks: 'Tidak ada data agenda pada cakupan dan periode tersebut.' })
+        return
+      }
+      setSemesterData(null)
       const result = await getDataCetakLaporan(
         range.start,
         range.end,
@@ -1182,6 +1221,7 @@ function TabCetak({ filterOptions }: { filterOptions: MonitoringClientProps['fil
       console.error('Gagal memuat data cetak laporan:', error)
       setPesan({ tipe: 'error', teks: 'Gagal memuat data cetak laporan. Silakan coba lagi.' })
       setData([])
+      setSemesterData(null)
     } finally {
       setIsLoading(false)
     }
@@ -1203,7 +1243,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
 .agenda-print-document { width: auto !important; min-height: 0 !important; padding: 0 !important; }
 .agenda-print-page { width: auto !important; min-height: 312mm !important; margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
 .agenda-cover-page { break-after: page; page-break-after: always; }
-.agenda-teacher-page { break-before: page; page-break-before: always; }
+.agenda-teacher-page, .agenda-stat-page { break-before: page; page-break-before: always; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; page-break-inside: avoid; }
 </style></head><body>${el.innerHTML}</body></html>`)
@@ -1281,7 +1321,17 @@ tr { break-inside: avoid; page-break-inside: avoid; }
             <div><Label className="text-xs text-slate-500">Dari Tanggal</Label><Input type="date" value={tglMulai} onChange={e => { setTglMulai(e.target.value); resetData() }} className="mt-1 h-9 w-[155px] text-sm" /></div>
             <div><Label className="text-xs text-slate-500">Sampai Tanggal</Label><Input type="date" value={tglSelesai} onChange={e => { setTglSelesai(e.target.value); resetData() }} className="mt-1 h-9 w-[155px] text-sm" /></div>
           </>}
-          {isMonthlyPackage && <div className="min-w-[280px] flex-1">
+          {isSemester && <div>
+            <Label className="text-xs text-slate-500 dark:text-slate-400">Mode Dokumen</Label>
+            <Select value={semesterMode} onValueChange={(value) => { const mode = value as SemesterMode; setSemesterMode(mode); setTeacherSort(defaultSortForMode(mode)) }}>
+              <SelectTrigger className="mt-1 h-9 w-[160px] text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="pimpinan">Pimpinan</SelectItem>
+                <SelectItem value="grup_guru">Grup guru</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>}
+          {needsPolicy && <div className="min-w-[280px] flex-1">
             <Label className="text-xs text-slate-500 dark:text-slate-400">Penghitungan Performa</Label>
             <Select value={performancePolicy} onValueChange={(value) => { setPerformancePolicy(value as PerformancePolicy); resetData() }}>
               <SelectTrigger className="mt-1 h-9 w-full text-sm"><SelectValue placeholder="Pilih cara penghitungan" /></SelectTrigger>
@@ -1291,7 +1341,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
               </SelectContent>
             </Select>
           </div>}
-          {isMonthlyPackage && <div className="min-w-[250px] flex-1">
+          {needsPolicy && <div className="min-w-[250px] flex-1">
             <Label className="text-xs text-slate-500 dark:text-slate-400">Urutan Rekap</Label>
             <Select value={teacherSort} onValueChange={(value) => setTeacherSort(value as TeacherAttendanceSort)}>
               <SelectTrigger className="mt-1 h-9 w-full text-sm"><SelectValue /></SelectTrigger>
@@ -1302,17 +1352,21 @@ tr { break-inside: avoid; page-break-inside: avoid; }
               </SelectContent>
             </Select>
           </div>}
+          {isSemester && <div>
+            <Label className="text-xs text-slate-500 dark:text-slate-400">Performa minimal tanpa warna (%)</Label>
+            <Input type="number" min="0" max="100" value={threshold} disabled={semesterMode === 'grup_guru'} onChange={e => setThreshold(e.target.value)} title={semesterMode === 'grup_guru' ? 'Mode Grup guru tidak memberi warna pada nama guru' : 'Nama guru di bawah angka ini diberi warna'} className="mt-1 h-9 w-[120px] text-sm" />
+          </div>}
           {scope === 'semua_guru' && <div>
             <Label className="text-xs text-slate-500 dark:text-slate-400">Pengecualian Guru</Label>
             <Button type="button" variant="outline" size="sm" className="mt-1 h-9" onClick={() => setExcludeDialogOpen(true)}>
               Kecualikan Guru{excludedTeacherIds.length > 0 ? ` (${excludedTeacherIds.length})` : ''}
             </Button>
           </div>}
-          <Button onClick={handleLoad} disabled={isLoading || (isMonthlyPackage && !performancePolicy)} size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
+          <Button onClick={handleLoad} disabled={isLoading || (needsPolicy && !performancePolicy)} size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
             {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4 mr-1.5" />}
             Muat Data
           </Button>
-          {printableData.length > 0 && (
+          {(printableData.length > 0 || (semesterSummary?.summary.teachers.length ?? 0) > 0) && (
             <Button onClick={() => handlePrint()} size="sm" variant="outline">
               <Printer className="h-4 w-4 mr-1.5" /> {isMobile ? 'Simpan PDF' : 'Cetak'}
             </Button>
@@ -1332,7 +1386,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
             <DialogTitle className="text-base">Kecualikan Guru dari Rekap</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">Guru yang dicentang tidak akan masuk rekap maupun lampiran cetak Semua Guru. Data kehadiran tidak diubah.</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Guru yang dicentang tidak akan masuk rekap, statistik, maupun lampiran cetak Semua Guru. Data kehadiran tidak diubah.</p>
             <Input value={excludeSearch} onChange={event => setExcludeSearch(event.target.value)} placeholder="Cari nama guru..." className="h-9" />
             <div className="max-h-72 space-y-1 overflow-y-auto rounded-md border p-2">
               {excludeOptions.map(guru => {
@@ -1354,6 +1408,32 @@ tr { break-inside: avoid; page-break-inside: avoid; }
           </div>
         </DialogContent>
       </Dialog>
+
+      {semesterSummary && semesterSummary.summary.teachers.length > 0 && (
+        <div className="rounded-lg border bg-slate-100 dark:bg-slate-900 p-3 overflow-x-auto">
+          <div ref={printRef} className="mx-auto w-[215mm] min-w-[215mm] bg-white shadow-sm">
+            <SemesterPrintDocument
+              summary={semesterSummary.summary}
+              stats={semesterSummary.stats}
+              months={semesterSummary.months}
+              mode={semesterMode}
+              threshold={thresholdValue}
+              performancePolicy={performancePolicy || 'excused_not_penalized'}
+              periodLabel={semesterLabel(semesterYear, semester)}
+              semesterText={`Semester ${semester === 'ganjil' ? 'Ganjil' : 'Genap'}`}
+              tahunText={`Tahun Ajaran ${semesterYear}/${semesterYear + 1}`}
+              scopeLabel={scope === 'per_guru' ? selectedGuru : scope === 'per_kelas' ? selectedKelas : ''}
+              showStatistics={scope !== 'per_guru'}
+            />
+          </div>
+        </div>
+      )}
+
+      {semesterSummary && semesterSummary.summary.teachers.length === 0 && semesterData && semesterData.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-center text-sm text-amber-800">
+          Semua guru pada data ini sedang dikecualikan. Ubah pilihan pengecualian untuk menampilkan rekap.
+        </div>
+      )}
 
       {/* Preview */}
       {printableData.length > 0 && (
@@ -1426,7 +1506,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         </div>
       )}
 
-      {data.length === 0 && !isLoading && (
+      {data.length === 0 && !semesterData && !isLoading && (
         <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-10 text-center">
           <Printer className="h-8 w-8 text-slate-300 mx-auto mb-2" />
           <p className="text-sm text-slate-500 dark:text-slate-400">Pilih periode dan klik &quot;Muat Data&quot; untuk preview laporan.</p>
