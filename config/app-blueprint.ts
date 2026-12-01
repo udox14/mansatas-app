@@ -216,6 +216,7 @@ export const APP_MODULES: ModuleItem[] = [
     roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru', 'guru_bk', 'guru_piket', 'wali_kelas', 'resepsionis', 'operator'],
     keyFeatures: [
       'Pencarian cepat nama/NISN',
+      'Foto siswa dapat dilihat seluruh pengguna aplikasi yang login; detail/biodata tetap dibatasi sesuai kewenangan role',
       'Profil komprehensif siswa & buku induk digital dengan navigasi tab responsif',
       'Tata Tertib menampilkan pelanggaran lintas tahun dengan label semester, jumlah kasus periode aktif, dan poin seumur hidup dari catatan terbit',
       'Menu aksi terpadu responsif (Edit biodata, Cetak Full Report, Insight Verifikasi, Mutasi, Tandai Keluar)',

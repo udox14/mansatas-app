@@ -1,5 +1,5 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare'
-import { assertStudentScope, getAuthenticatedActor, isAdministrativeActor, type AuthenticatedActor } from '@/lib/action-security'
+import { getAuthenticatedActor, isAdministrativeActor, type AuthenticatedActor } from '@/lib/action-security'
 import { checkFeatureCrudAccess } from '@/lib/features'
 import { logSecurityEvent } from '@/lib/security-log'
 
@@ -168,15 +168,12 @@ async function authorizeActor(actor: AuthenticatedActor, key: string, policy: Me
     return actor.roles.includes('wakamad') && structural?.jabatan_struktural_id === 'jbt_waka_sarpras'
   }
   if (key.startsWith('foto_siswa/')) {
+    // Foto profil siswa dapat dilihat oleh seluruh pengguna aplikasi yang sudah login
+    // (direktori siswa terbuka untuk semua). Akses detail/biodata tetap dibatasi
+    // di tempat lain; wali murid (parent) hanya boleh melihat foto anaknya sendiri
+    // (dicek di cabang parent di atas).
     const siswaId = key.split('/')[1]
-    if (!siswaId) return false
-    if (siswaId.startsWith('pegawai_')) return true
-    try {
-      await assertStudentScope(actor, siswaId, 'media')
-      return true
-    } catch {
-      return false
-    }
+    return Boolean(siswaId)
   }
   if (key.startsWith('signatures/')) {
     const ownerId = key.split('/')[1]
