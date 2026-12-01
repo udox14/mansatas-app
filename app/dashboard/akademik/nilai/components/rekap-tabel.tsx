@@ -49,12 +49,8 @@ export function RekapTabel() {
     return Array.from(map.values())
   }, [siswa])
 
-  // Default pilih kelas pertama begitu data masuk
-  useEffect(() => {
-    if (!kelasId && kelasGroups.length > 0) setKelasId(kelasGroups[0].id)
-  }, [kelasGroups, kelasId])
-
-  const activeKelas = kelasGroups.find((k) => k.id === kelasId)
+  const selectedKelasId = kelasId || kelasGroups[0]?.id || ''
+  const activeKelas = kelasGroups.find((k) => k.id === selectedKelasId)
 
   // Kolom mapel = union mapel yg punya nilai di kelas+semester ini, urut sesuai master
   const mapelCols = useMemo<string[]>(() => {
@@ -81,14 +77,14 @@ export function RekapTabel() {
     <div className="space-y-4">
       {scopedToTeachingAssignments && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
-          Data dibatasi pada mata pelajaran dan kelas yang Anda ajar pada tahun ajaran aktif. Gunakan filter semester untuk melihat nilai semester 1 sampai semester terakhir.
+          Data dibatasi pada mata pelajaran dan kelas yang Anda ajar pada tahun ajaran aktif. Untuk Kelas 10 (Semester 1–2), mapel IPA/IPS peminatan menampilkan nilai IPA/IPS Terpadu dan mapel TL menampilkan nilai mapel induknya.
         </div>
       )}
       {/* Kontrol */}
       <div className="rounded-lg border border-surface bg-surface p-4 flex flex-col sm:flex-row sm:items-end gap-3">
         <div className="space-y-1.5 w-full sm:w-56">
           <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Kelas</Label>
-          <Select value={kelasId} onValueChange={setKelasId}>
+          <Select value={selectedKelasId} onValueChange={setKelasId}>
             <SelectTrigger className="h-9 text-xs rounded-lg"><SelectValue placeholder="Pilih kelas..." /></SelectTrigger>
             <SelectContent>
               {kelasGroups.map((k) => (
@@ -185,92 +181,124 @@ function RekapTable({
 
   return (
     <div className="rounded-lg border border-surface overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full table-fixed border-collapse text-xs">
-          <colgroup>
-            <col className="w-7" />
-            <col className="w-[150px]" />
-            {mapelCols.map((m) => (
-              <col key={m} />
-            ))}
-            <col className="w-10" />
-            <col className="w-10" />
-          </colgroup>
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label={`Tabel rekap nilai ${kelas.label} ${SEMESTER_MAP[semester]}`}
+        className="overflow-x-auto overscroll-x-contain focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <table className="min-w-full table-auto border-separate border-spacing-0 text-xs">
           <thead>
             <tr className="bg-surface-2 text-slate-600 dark:text-slate-300">
-              <th className="sticky left-0 z-20 bg-surface-2 px-1 py-2 text-left font-semibold border-b border-surface">#</th>
-              <th className="sticky left-7 z-20 bg-surface-2 px-3 py-2 text-left font-semibold border-b border-r border-surface">
+              <th
+                scope="col"
+                className="sticky left-0 z-20 bg-surface-2 w-8 min-w-[32px] max-w-[32px] px-1.5 py-2 text-left font-semibold border-b border-surface whitespace-nowrap"
+              >
+                #
+              </th>
+              <th
+                scope="col"
+                className="sticky left-8 z-20 bg-surface-2 w-[136px] min-w-[136px] max-w-[136px] sm:w-[180px] sm:min-w-[180px] sm:max-w-[180px] px-2.5 sm:px-3 py-2 text-left font-semibold border-b border-r border-surface whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_6px_-2px_rgba(0,0,0,0.45)]"
+              >
                 Nama Siswa
               </th>
               {mapelCols.map((m) => (
                 <th
                   key={m}
+                  scope="col"
                   title={m}
-                  className="px-1 py-2 text-center font-semibold border-b border-surface truncate cursor-help"
+                  className="min-w-[56px] px-2 py-2 text-center font-semibold border-b border-surface whitespace-nowrap cursor-help"
                 >
                   {kodeByMapel[m] || m}
                 </th>
               ))}
-              <th className="px-1 py-2 text-center font-bold border-b border-l border-surface bg-surface-2">Jml</th>
-              <th className="px-1 py-2 text-center font-bold border-b border-surface bg-surface-2">Rata</th>
+              <th
+                scope="col"
+                className="min-w-[56px] px-2 py-2 text-center font-bold border-b border-l border-surface bg-surface-2 whitespace-nowrap"
+              >
+                Jml
+              </th>
+              <th
+                scope="col"
+                className="min-w-[56px] px-2 py-2 text-center font-bold border-b border-surface bg-surface-2 whitespace-nowrap"
+              >
+                Rata
+              </th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, ri) => (
-              <tr key={r.s.id} className="hover:bg-muted/40 border-b border-surface last:border-0">
-                <td className="sticky left-0 z-10 bg-surface px-1 py-1.5 text-muted-foreground tabular-nums">{ri + 1}</td>
-                <td className="sticky left-7 z-10 bg-surface px-3 py-1.5 border-r border-surface">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate">{r.s.nama_lengkap}</span>
-                    {r.belowCount > 0 && (
-                      <span title={`${r.belowCount} mapel di bawah KKM`}>
-                        <AlertTriangle className="h-3 w-3 text-rose-500 shrink-0" />
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[10px] text-muted-foreground">{r.s.nisn}</span>
-                </td>
-                {r.vals.map((v, ci) => (
+            {rows.map((r, ri) => {
+              const rowBorder = ri < rows.length - 1 ? 'border-b border-surface' : ''
+              return (
+                <tr key={r.s.id} className="hover:bg-muted/40">
                   <td
-                    key={ci}
-                    className={`px-1 py-1.5 text-center tabular-nums ${
-                      cellBelow(v)
-                        ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 font-semibold'
-                        : 'text-slate-700 dark:text-slate-300'
+                    className={`sticky left-0 z-10 bg-surface w-8 min-w-[32px] max-w-[32px] px-1.5 py-1.5 text-muted-foreground tabular-nums whitespace-nowrap ${rowBorder}`}
+                  >
+                    {ri + 1}
+                  </td>
+                  <th
+                    scope="row"
+                    className={`sticky left-8 z-10 bg-surface w-[136px] min-w-[136px] max-w-[136px] sm:w-[180px] sm:min-w-[180px] sm:max-w-[180px] px-2.5 sm:px-3 py-1.5 text-left font-normal border-r border-surface shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_6px_-2px_rgba(0,0,0,0.45)] ${rowBorder}`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate">{r.s.nama_lengkap}</span>
+                      {r.belowCount > 0 && (
+                        <span title={`${r.belowCount} mapel di bawah KKM`}>
+                          <AlertTriangle className="h-3 w-3 text-rose-500 shrink-0" />
+                        </span>
+                      )}
+                    </div>
+                    <span className="block text-[10px] text-muted-foreground truncate">{r.s.nisn}</span>
+                  </th>
+                  {r.vals.map((v, ci) => (
+                    <td
+                      key={ci}
+                      className={`min-w-[56px] px-2 py-1.5 text-center tabular-nums whitespace-nowrap ${rowBorder} ${
+                        cellBelow(v)
+                          ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 font-semibold'
+                          : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {fmt(v)}
+                    </td>
+                  ))}
+                  <td
+                    className={`min-w-[56px] px-2 py-1.5 text-center font-bold tabular-nums whitespace-nowrap border-l border-surface bg-surface-2/40 ${rowBorder}`}
+                  >
+                    {fmt(r.jumlah)}
+                  </td>
+                  <td
+                    className={`min-w-[56px] px-2 py-1.5 text-center font-bold tabular-nums whitespace-nowrap bg-surface-2/40 ${rowBorder} ${
+                      cellBelow(r.rata) ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
                     }`}
                   >
-                    {fmt(v)}
+                    {fmt(r.rata)}
                   </td>
-                ))}
-                <td className="px-1 py-1.5 text-center font-bold tabular-nums border-l border-surface bg-surface-2/40">
-                  {fmt(r.jumlah)}
-                </td>
-                <td
-                  className={`px-1 py-1.5 text-center font-bold tabular-nums bg-surface-2/40 ${
-                    cellBelow(r.rata) ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-                  }`}
-                >
-                  {fmt(r.rata)}
-                </td>
-              </tr>
-            ))}
+                </tr>
+              )
+            })}
           </tbody>
           <tfoot>
             <tr className="bg-surface-2 font-semibold text-slate-700 dark:text-slate-200">
-              <td className="sticky left-0 z-10 bg-surface-2 px-1 py-2 border-t border-surface" />
-              <td className="sticky left-7 z-10 bg-surface-2 px-3 py-2 border-t border-r border-surface">Rata-rata Kelas</td>
+              <td className="sticky left-0 z-10 bg-surface-2 w-8 min-w-[32px] max-w-[32px] px-1.5 py-2 border-t border-surface" />
+              <th
+                scope="row"
+                className="sticky left-8 z-10 bg-surface-2 w-[136px] min-w-[136px] max-w-[136px] sm:w-[180px] sm:min-w-[180px] sm:max-w-[180px] px-2.5 sm:px-3 py-2 text-left font-semibold border-t border-r border-surface whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_6px_-2px_rgba(0,0,0,0.45)]"
+              >
+                Rata-rata Kelas
+              </th>
               {mapelAvg.map((v, ci) => (
                 <td
                   key={ci}
-                  className={`px-1 py-2 text-center tabular-nums border-t border-surface ${
+                  className={`min-w-[56px] px-2 py-2 text-center tabular-nums whitespace-nowrap border-t border-surface ${
                     cellBelow(v) ? 'text-rose-600 dark:text-rose-400' : ''
                   }`}
                 >
                   {fmt(v)}
                 </td>
               ))}
-              <td className="border-t border-l border-surface" />
-              <td className="border-t border-surface" />
+              <td className="min-w-[56px] border-t border-l border-surface" />
+              <td className="min-w-[56px] border-t border-surface" />
             </tr>
           </tfoot>
         </table>
@@ -279,6 +307,11 @@ function RekapTable({
         <span>Total siswa: <strong>{rows.length}</strong></span>
         <span>Tuntas semua mapel: <strong className="text-emerald-600 dark:text-emerald-400">{rows.filter((r) => r.tuntas).length}</strong></span>
         <span>Ada nilai &lt; KKM: <strong className="text-rose-600 dark:text-rose-400">{rows.filter((r) => r.belowCount > 0).length}</strong></span>
+        {mapelCols.length > 2 && (
+          <span className="sm:hidden font-medium text-slate-600 dark:text-slate-300">
+            Geser tabel ke samping untuk melihat semua nilai.
+          </span>
+        )}
         <span className="italic opacity-80">Header = kode mapel RDM; arahkan kursor untuk nama lengkap.</span>
       </div>
     </div>

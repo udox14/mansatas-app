@@ -15,12 +15,17 @@ import { SEMESTER_MAP, SEMESTER_KEYS } from './constants'
 import { getCurrentUser } from '@/utils/auth/server'
 import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { notifyParentsGradeAvailable } from '@/lib/notification-engine'
+import {
+  buildMapelLookup,
+  canonicalizeNilaiSemester,
+  filterNilaiForTeacherSemester,
+} from '@/lib/rekap-nilai-mapel'
 
 // ============================================================
 // KV CACHE — rekap nilai jarang berubah (update per semester).
 // Invalidasi manual saat import/reset, bukan TTL pendek.
 // ============================================================
-const REKAP_TABEL_KEY = 'rekap:nilai:tabel:v3'
+const REKAP_TABEL_KEY = 'rekap:nilai:tabel:v4'
 const REKAP_TABEL_TTL = 86400 // 24 jam (safety net; sumber kebenaran = invalidasi saat tulis)
 const NILAI_MANAGER_ROLES = ['super_admin', 'admin_tu', 'kepsek', 'wakamad']
 
@@ -324,21 +329,24 @@ export async function getRekapNilaiTabel(): Promise<RekapTabelPayload> {
   }
 
   let siswaRes: D1Result<any>
-  let mapelRows: Array<{ nama_mapel: string; kode_mapel: string | null; kelas_id?: string }> = []
+  let masterMapelRows: Array<{ nama_mapel: string; kode_mapel: string | null }> = []
   const allowedMapelByKelas = new Map<string, Set<string>>()
 
   if (scopedToTeachingAssignments) {
-    const assignmentRes = await db.prepare(`
-      SELECT DISTINCT pm.kelas_id, mp.nama_mapel, mp.kode_mapel, mp.kategori
-      FROM penugasan_mengajar pm
-      JOIN tahun_ajaran ta ON ta.id = pm.tahun_ajaran_id AND ta.is_active = 1
-      JOIN mata_pelajaran mp ON mp.id = pm.mapel_id
-      WHERE pm.guru_id = ?
-      ORDER BY mp.kategori, mp.nama_mapel
-    `).bind(access.user.id).all<any>()
+    const [assignmentRes, allMapelRes] = await Promise.all([
+      db.prepare(`
+        SELECT DISTINCT pm.kelas_id, mp.nama_mapel, mp.kode_mapel, mp.kategori
+        FROM penugasan_mengajar pm
+        JOIN tahun_ajaran ta ON ta.id = pm.tahun_ajaran_id AND ta.is_active = 1
+        JOIN mata_pelajaran mp ON mp.id = pm.mapel_id
+        WHERE pm.guru_id = ?
+        ORDER BY mp.kategori, mp.nama_mapel
+      `).bind(access.user.id).all<any>(),
+      db.prepare('SELECT nama_mapel, kode_mapel FROM mata_pelajaran ORDER BY kategori, nama_mapel').all<any>(),
+    ])
 
-    mapelRows = assignmentRes.results || []
-    for (const row of mapelRows) {
+    masterMapelRows = allMapelRes.results || []
+    for (const row of assignmentRes.results || []) {
       const existing = allowedMapelByKelas.get(row.kelas_id!) || new Set<string>()
       existing.add(row.nama_mapel)
       allowedMapelByKelas.set(row.kelas_id!, existing)
@@ -377,41 +385,67 @@ export async function getRekapNilaiTabel(): Promise<RekapTabelPayload> {
       db.prepare('SELECT nama_mapel, kode_mapel FROM mata_pelajaran ORDER BY kategori, nama_mapel').all<any>(),
     ])
     siswaRes = allSiswaRes
-    mapelRows = mapelRes.results || []
+    masterMapelRows = mapelRes.results || []
   }
 
-  const filterNilai = (raw: string | null | undefined, kelasId: string | null) => {
-    const nilai = parseJsonCol<Record<string, number>>(raw, {})
-    if (!scopedToTeachingAssignments || !kelasId) return nilai
-    const allowedMapel = allowedMapelByKelas.get(kelasId) || new Set<string>()
-    return Object.fromEntries(Object.entries(nilai).filter(([mapel]) => allowedMapel.has(mapel)))
+  const mapelLookup = buildMapelLookup(masterMapelRows)
+
+  const filterNilai = (raw: string | null | undefined, kelasId: string | null, semesterKey: string) => {
+    const parsed = parseJsonCol<Record<string, number>>(raw, {})
+    const canonical = canonicalizeNilaiSemester(parsed, mapelLookup)
+    if (!scopedToTeachingAssignments || !kelasId) return canonical
+    const assignedMapel = allowedMapelByKelas.get(kelasId)
+    if (!assignedMapel || assignedMapel.size === 0) return {}
+    return filterNilaiForTeacherSemester(canonical, assignedMapel, semesterKey, mapelLookup)
   }
 
-  const siswa: RekapSiswaRow[] = siswaRes.results.map((s: any) => ({
-    id: s.id,
-    nisn: s.nisn,
-    nama_lengkap: s.nama_lengkap,
-    jenis_kelamin: s.jenis_kelamin,
-    kelas_id: s.kelas_id,
-    tingkat: s.tingkat,
-    nomor_kelas: s.nomor_kelas,
-    kelompok: s.kelompok,
-    nilai: {
-      nilai_smt1: filterNilai(s.nilai_smt1, s.kelas_id),
-      nilai_smt2: filterNilai(s.nilai_smt2, s.kelas_id),
-      nilai_smt3: filterNilai(s.nilai_smt3, s.kelas_id),
-      nilai_smt4: filterNilai(s.nilai_smt4, s.kelas_id),
-      nilai_smt5: filterNilai(s.nilai_smt5, s.kelas_id),
-      nilai_smt6: filterNilai(s.nilai_smt6, s.kelas_id),
-    },
-  }))
+  const visibleMapels = new Set<string>()
+  const siswa: RekapSiswaRow[] = siswaRes.results.map((s: any) => {
+    const nilai: Record<string, Record<string, number>> = {
+      nilai_smt1: filterNilai(s.nilai_smt1, s.kelas_id, 'nilai_smt1'),
+      nilai_smt2: filterNilai(s.nilai_smt2, s.kelas_id, 'nilai_smt2'),
+      nilai_smt3: filterNilai(s.nilai_smt3, s.kelas_id, 'nilai_smt3'),
+      nilai_smt4: filterNilai(s.nilai_smt4, s.kelas_id, 'nilai_smt4'),
+      nilai_smt5: filterNilai(s.nilai_smt5, s.kelas_id, 'nilai_smt5'),
+      nilai_smt6: filterNilai(s.nilai_smt6, s.kelas_id, 'nilai_smt6'),
+    }
+    if (scopedToTeachingAssignments) {
+      for (const smtNilai of Object.values(nilai)) {
+        for (const mapelName of Object.keys(smtNilai)) {
+          visibleMapels.add(mapelName)
+        }
+      }
+    }
+    return {
+      id: s.id,
+      nisn: s.nisn,
+      nama_lengkap: s.nama_lengkap,
+      jenis_kelamin: s.jenis_kelamin,
+      kelas_id: s.kelas_id,
+      tingkat: s.tingkat,
+      nomor_kelas: s.nomor_kelas,
+      kelompok: s.kelompok,
+      nilai,
+    }
+  })
+
+  if (scopedToTeachingAssignments) {
+    for (const set of allowedMapelByKelas.values()) {
+      for (const m of set) visibleMapels.add(m)
+    }
+  }
+
+  const masterOrder = Array.from(new Set(masterMapelRows.map((m) => m.nama_mapel.trim()).filter(Boolean)))
+  const mapelOrder = scopedToTeachingAssignments
+    ? masterOrder.filter((m) => visibleMapels.has(m))
+    : masterOrder
 
   const kodeByMapel: Record<string, string> = {}
-  for (const m of mapelRows) {
-    if (m.kode_mapel) kodeByMapel[m.nama_mapel] = String(m.kode_mapel).trim()
+  for (const [nama, kode] of Object.entries(mapelLookup.kodeByMapel)) {
+    if (!scopedToTeachingAssignments || visibleMapels.has(nama)) {
+      kodeByMapel[nama] = kode
+    }
   }
-
-  const mapelOrder = Array.from(new Set(mapelRows.map((m) => m.nama_mapel)))
 
   const payload: RekapTabelPayload = {
     siswa,
