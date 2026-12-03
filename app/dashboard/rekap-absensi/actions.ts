@@ -14,7 +14,9 @@ import {
   getAccessibleWaliKelasClasses,
   getFinalAttendanceForClass,
   getFinalAttendanceForStudent,
+  prefetchFinalAttendanceShared,
   type FinalAttendanceDetail,
+  type FinalAttendanceSharedContext,
 } from '@/lib/wali-kelas-attendance'
 import type { PolaJam, SlotJam } from '@/app/dashboard/settings/types'
 import {
@@ -192,6 +194,43 @@ async function getClassRows(db: D1Database, scope: RekapScope, tingkat?: number)
 async function canAccessClass(db: D1Database, scope: RekapScope, kelasId: string) {
   if (scope.isAdmin) return true
   return scope.allowedClassIds.includes(kelasId)
+}
+
+const kelasCollator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' })
+
+/** Urutan alami: 10-1, 10-2, ..., 10-10 (bukan 10-1, 10-10, 10-2). */
+function compareKelasLabel(a: string, b: string) {
+  return kelasCollator.compare(a || '', b || '')
+}
+
+/**
+ * Kelas yang akan dicetak: satu kelas (kelasId) atau seluruh kelas pada satu
+ * tingkat yang dapat diakses pengguna. Akses tetap mengikuti scope rekap.
+ */
+async function resolvePrintClasses(db: D1Database, scope: RekapScope, params: { kelasId?: string; tingkat?: number }) {
+  if (params.kelasId) {
+    return (await getClassRows(db, scope)).filter(kelas => kelas.id === params.kelasId)
+  }
+  const tingkat = Number(params.tingkat)
+  if (!Number.isInteger(tingkat) || tingkat <= 0) return []
+  return (await getClassRows(db, scope, tingkat)).sort((a, b) => compareKelasLabel(a.label, b.label))
+}
+
+// Cetak per tingkat memproses beberapa kelas bersamaan, tetapi dibatasi agar
+// koneksi D1 dan memory isolate tidak melonjak.
+const PRINT_CLASS_CONCURRENCY = 3
+
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await fn(items[index])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
 }
 
 async function getIzinMapForClass(db: D1Database, kelasId: string, startDate: string, endDate: string) {
@@ -385,22 +424,24 @@ export async function getAbsensiPerKelasRentang(tingkat: number, tglMulai: strin
   return { error: null, data, effectiveDates }
 }
 
-async function buildClassDailyMatrix(db: D1Database, kelasId: string, tanggal: string) {
-  const classData = await getFinalAttendanceForClass(db, kelasId, tanggal, tanggal)
+async function buildClassDailyMatrix(db: D1Database, kelasId: string, tanggal: string, shared?: FinalAttendanceSharedContext) {
+  const classData = await getFinalAttendanceForClass(db, kelasId, tanggal, tanggal, shared ? { shared, skipCacheWrite: true } : undefined)
   if (!classData) return { error: 'Kelas tidak ditemukan.', rows: [], slots: [], kelas: null }
 
-  const calendarStatus = await getKalenderDateStatus(db, tanggal, {
-    kelasId: classData.kelas.id,
-    tingkat: Number(classData.kelas.tingkat),
-  })
+  const kalenderScope = { kelasId: classData.kelas.id, tingkat: Number(classData.kelas.tingkat) }
+  const calendarStatus = shared
+    ? kalenderDateStatusFromEvents(tanggal, shared.kalenderEvents, kalenderScope)
+    : await getKalenderDateStatus(db, tanggal, kalenderScope)
   if (!calendarStatus.isEffective) {
     return { error: null, rows: [], slots: [], kelas: null, calendarStatus }
   }
 
-  const ta = await db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE is_active = 1 LIMIT 1').first<any>()
+  const ta = shared
+    ? shared.ta
+    : await db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE is_active = 1 LIMIT 1').first<any>()
   const hari = hariNum(new Date(tanggal + 'T00:00:00'))
   const slots = ta ? getSlotsHari(ta.jam_pelajaran || '[]', hari) : []
-  const kbmExceptions = await getKbmExceptionsForDate(db, tanggal)
+  const kbmExceptions = shared ? shared.kbmExceptions : await getKbmExceptionsForDate(db, tanggal)
   const jadwalRes = ta ? await db.prepare(`
     SELECT jm.jam_ke, jm.penugasan_id, mp.nama_mapel, mp.kode_mapel, mp.kode_asc
     FROM jadwal_mengajar jm
@@ -537,11 +578,16 @@ export async function getAbsensiSiswaKelasRentang(kelasId: string, tglMulai: str
   const scope = await getRekapScope(db, user.id)
   if (!(await canAccessClass(db, scope, kelasId))) return { error: 'Anda tidak punya akses ke kelas ini.', rows: [] }
 
-  const classData = await getFinalAttendanceForClass(db, kelasId, tglMulai, tglSelesai)
+  const effectiveDates = await getEffectiveDatesInRange(db, tglMulai, tglSelesai)
+  const result = await buildClassRangeRows(db, kelasId, tglMulai, tglSelesai)
+  return result.error ? result : { ...result, effectiveDates }
+}
+
+async function buildClassRangeRows(db: D1Database, kelasId: string, tglMulai: string, tglSelesai: string, shared?: FinalAttendanceSharedContext) {
+  const classData = await getFinalAttendanceForClass(db, kelasId, tglMulai, tglSelesai, shared ? { shared, skipCacheWrite: true } : undefined)
   if (!classData) return { error: 'Kelas tidak ditemukan.', rows: [] }
 
   const izinMap = await getIzinMapForClass(db, kelasId, tglMulai, tglSelesai)
-  const effectiveDates = await getEffectiveDatesInRange(db, tglMulai, tglSelesai)
 
   const rows = classData.siswa.map(siswa => {
     const days = (classData.statusByStudent.get(siswa.id) || []).map(day => {
@@ -573,7 +619,7 @@ export async function getAbsensiSiswaKelasRentang(kelasId: string, tglMulai: str
     }
   })
 
-  return { error: null, kelas: classData.kelas, rows, effectiveDates }
+  return { error: null, kelas: classData.kelas, rows }
 }
 
 type CatatanAbsenStatus = 'SAKIT' | 'IZIN' | 'ALFA'
@@ -610,7 +656,7 @@ export async function getSiswaTidakHadir(params: {
   const availableClasses = await getClassRows(db, scope, params.tingkat)
   const kelasList = params.kelasId
     ? availableClasses.filter(kelas => kelas.id === params.kelasId)
-    : availableClasses
+    : availableClasses.sort((a, b) => Number(a.tingkat) - Number(b.tingkat) || compareKelasLabel(a.label, b.label))
   const allowedStatuses = new Set(selectedStatus === 'SEMUA' ? ['SAKIT', 'IZIN', 'ALFA'] : [selectedStatus])
   const data: Array<{
     siswa_id: string
@@ -626,10 +672,19 @@ export async function getSiswaTidakHadir(params: {
   }> = []
   const summary = { total: 0, sakit: 0, izin: 0, alfa: 0 }
 
-  for (const kelas of kelasList) {
-    const classData = await getFinalAttendanceForClass(db, kelas.id, params.tglMulai, params.tglSelesai)
+  // Banyak kelas: baca data bersama sekali, proses kelas dengan concurrency terbatas.
+  const multiClass = kelasList.length > 1
+  const shared = multiClass ? await prefetchFinalAttendanceShared(db, params.tglMulai, params.tglSelesai) : undefined
+  const perClass = await mapWithConcurrency(kelasList, multiClass ? PRINT_CLASS_CONCURRENCY : 1, async kelas => {
+    const [classData, izinMap] = await Promise.all([
+      getFinalAttendanceForClass(db, kelas.id, params.tglMulai, params.tglSelesai, shared ? { shared, skipCacheWrite: true } : undefined),
+      getIzinMapForClass(db, kelas.id, params.tglMulai, params.tglSelesai),
+    ])
+    return { kelas, classData, izinMap }
+  })
+
+  for (const { kelas, classData, izinMap } of perClass) {
     if (!classData) continue
-    const izinMap = await getIzinMapForClass(db, kelas.id, params.tglMulai, params.tglSelesai)
 
     for (const siswa of classData.siswa) {
       for (const day of classData.statusByStudent.get(siswa.id) || []) {
@@ -658,10 +713,10 @@ export async function getSiswaTidakHadir(params: {
   }
 
   data.sort((a, b) => b.tanggal.localeCompare(a.tanggal)
-    || a.kelas_label.localeCompare(b.kelas_label, 'id')
+    || compareKelasLabel(a.kelas_label, b.kelas_label)
     || a.nama_lengkap.localeCompare(b.nama_lengkap, 'id'))
 
-  return { error: null, data, summary }
+  return { error: null, data, summary, kelasOrder: kelasList.map(kelas => kelas.label) }
 }
 
 /**
@@ -673,7 +728,8 @@ export async function getCatatanAbsenOlehGuru(params: {
   tglSelesai: string
   statuses?: CatatanAbsenStatus[]
   tingkat?: number
-  kelasId: string
+  /** Kosong = seluruh kelas pada `tingkat` yang dapat diakses. */
+  kelasId?: string
   siswaId?: string
 }) {
   const emptyResult = { error: null as string | null, data: [], summary: { total: 0, sakit: 0, izin: 0, alfa: 0 } }
@@ -685,17 +741,18 @@ export async function getCatatanAbsenOlehGuru(params: {
   if (!user) return { ...emptyResult, error: 'Unauthorized' }
 
   const scope = await getRekapScope(db, user.id)
-  if (!params.kelasId) return { ...emptyResult, error: 'Pilih kelas terlebih dahulu.' }
-  if (!(await canAccessClass(db, scope, params.kelasId))) {
+  if (!params.kelasId && !params.tingkat) return { ...emptyResult, error: 'Pilih kelas terlebih dahulu.' }
+  if (params.siswaId && !params.kelasId) return { ...emptyResult, error: 'Pilih kelas siswa terlebih dahulu.' }
+  if (params.kelasId && !(await canAccessClass(db, scope, params.kelasId))) {
     return { ...emptyResult, error: 'Anda tidak punya akses ke kelas ini.' }
   }
 
-  const availableClasses = await getClassRows(db, scope, params.tingkat)
-  const kelasList = availableClasses.filter(kelas => kelas.id === params.kelasId)
-  if (kelasList.length === 0) return emptyResult
+  const kelasList = await resolvePrintClasses(db, scope, { kelasId: params.kelasId, tingkat: params.tingkat })
+  if (kelasList.length === 0) return { ...emptyResult, error: params.kelasId ? null : 'Tidak ada kelas yang dapat diakses pada tingkat ini.' }
+  const isTingkat = !params.kelasId
 
   let selectedSiswa: { id: string; nama_lengkap: string; nisn: string | null } | null = null
-  if (params.siswaId) {
+  if (params.siswaId && params.kelasId) {
     selectedSiswa = await db.prepare('SELECT id, nama_lengkap, nisn FROM siswa WHERE id = ? AND kelas_id = ? LIMIT 1')
       .bind(params.siswaId, params.kelasId)
       .first<{ id: string; nama_lengkap: string; nisn: string | null }>()
@@ -745,7 +802,7 @@ export async function getCatatanAbsenOlehGuru(params: {
   }))
 
   data.sort((a, b) => b.tanggal.localeCompare(a.tanggal)
-    || a.kelas_label.localeCompare(b.kelas_label, 'id')
+    || compareKelasLabel(a.kelas_label, b.kelas_label)
     || a.nama_lengkap.localeCompare(b.nama_lengkap, 'id')
     || a.jam_ke_mulai - b.jam_ke_mulai)
 
@@ -762,10 +819,11 @@ export async function getCatatanAbsenOlehGuru(params: {
     data,
     summary,
     scope: {
-      mode: selectedSiswa ? 'siswa' : 'kelas',
-      kelas_label: kelasList[0].label,
+      mode: selectedSiswa ? 'siswa' : isTingkat ? 'tingkat' : 'kelas',
+      kelas_label: isTingkat ? `Kelas ${kelasList[0].tingkat}` : kelasList[0].label,
       siswa: selectedSiswa,
     },
+    kelasOrder: kelasList.map(kelas => kelas.label),
   }
 }
 
@@ -871,25 +929,34 @@ export async function getCetakRekapKelas(params: {
   tanggal?: string
   tglMulai?: string
   tglSelesai?: string
-  kelasId: string
+  /** Kosong = seluruh kelas pada `tingkat`. */
+  kelasId?: string
+  tingkat?: number
 }) {
+  const tglMulai = params.mode === 'hari' ? params.tanggal || '' : params.tglMulai || ''
+  const tglSelesai = params.mode === 'hari' ? params.tanggal || '' : params.tglSelesai || ''
+  const rangeError = validateRange(tglMulai, tglSelesai)
+  if (rangeError) return { error: rangeError, sections: [] }
+
   const db = await getDB()
   const user = await getCurrentUser()
   if (!user) return { error: 'Unauthorized', sections: [] }
   const scope = await getRekapScope(db, user.id)
-  const kelasList = (await getClassRows(db, scope)).filter(k => k.id === params.kelasId)
-  if (kelasList.length === 0) return { error: 'Pilih satu kelas yang dapat diakses.', sections: [] }
-
-  const sections: any[] = []
-  for (const kelas of kelasList) {
-    if (params.mode === 'hari') {
-      const matrix = await buildClassDailyMatrix(db, kelas.id, params.tanggal || '')
-      sections.push({ mode: 'hari', tanggal: params.tanggal, ...matrix, kelas })
-    } else {
-      const data = await getAbsensiSiswaKelasRentang(kelas.id, params.tglMulai || '', params.tglSelesai || '')
-      sections.push({ mode: 'rentang', kelas, tglMulai: params.tglMulai, tglSelesai: params.tglSelesai, ...data })
-    }
+  const kelasList = await resolvePrintClasses(db, scope, params)
+  if (kelasList.length === 0) {
+    return { error: params.kelasId ? 'Pilih satu kelas yang dapat diakses.' : 'Tidak ada kelas yang dapat diakses pada tingkat ini.', sections: [] }
   }
+
+  const multiClass = kelasList.length > 1
+  const shared = multiClass ? await prefetchFinalAttendanceShared(db, tglMulai, tglSelesai) : undefined
+  const sections = await mapWithConcurrency(kelasList, multiClass ? PRINT_CLASS_CONCURRENCY : 1, async kelas => {
+    if (params.mode === 'hari') {
+      const matrix = await buildClassDailyMatrix(db, kelas.id, tglMulai, shared)
+      return { mode: 'hari', tanggal: params.tanggal, ...matrix, kelas }
+    }
+    const data = await buildClassRangeRows(db, kelas.id, tglMulai, tglSelesai, shared)
+    return { mode: 'rentang', tglMulai, tglSelesai, ...data, kelas }
+  })
   return { error: null, sections }
 }
 
@@ -920,15 +987,17 @@ function monthLabel(month: number) {
 }
 
 export async function getCetakMonitoringSiswa(params: {
-  kelasId: string
+  /** Kosong = seluruh kelas pada `tingkat`. */
+  kelasId?: string
+  tingkat?: number
   mode: MonitoringPrintMode
   tglMulai: string
   tglSelesai: string
   months?: number[]
   labelPeriode?: string
 }) {
-  if (!params.kelasId) return { error: 'Pilih satu kelas terlebih dahulu.', sections: [] }
-  if (!params.tglMulai || !params.tglSelesai || params.tglMulai > params.tglSelesai) {
+  if (!params.kelasId && !params.tingkat) return { error: 'Pilih satu kelas terlebih dahulu.', sections: [] }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(params.tglMulai || '') || !/^\d{4}-\d{2}-\d{2}$/.test(params.tglSelesai || '') || params.tglMulai > params.tglSelesai) {
     return { error: 'Rentang tanggal tidak valid.', sections: [] }
   }
 
@@ -937,76 +1006,87 @@ export async function getCetakMonitoringSiswa(params: {
   if (!user) return { error: 'Unauthorized', sections: [] }
 
   const scope = await getRekapScope(db, user.id)
-  const kelasList = (await getClassRows(db, scope)).filter(kelas => kelas.id === params.kelasId)
+  const kelasList = await resolvePrintClasses(db, scope, params)
 
   if (kelasList.length === 0) {
     return { error: 'Tidak ada kelas yang bisa dicetak.', sections: [] }
   }
 
-  const sections: any[] = []
-  for (const kelas of kelasList) {
-    if (!(await canAccessClass(db, scope, kelas.id))) continue
-    const classData = await getFinalAttendanceForClass(db, kelas.id, params.tglMulai, params.tglSelesai)
-    if (!classData) continue
+  // Satu tingkat: data bersama dibaca sekali, kelas diproses paralel terbatas,
+  // dan data harian mentah langsung diringkas per kelas agar memory tetap kecil.
+  const multiClass = kelasList.length > 1
+  const shared = multiClass ? await prefetchFinalAttendanceShared(db, params.tglMulai, params.tglSelesai) : undefined
+  const built = await mapWithConcurrency(kelasList, multiClass ? PRINT_CLASS_CONCURRENCY : 1, async kelas => {
+    const classData = await getFinalAttendanceForClass(db, kelas.id, params.tglMulai, params.tglSelesai, shared ? { shared, skipCacheWrite: true } : undefined)
+    return classData ? buildMonitoringSection(classData, params) : null
+  })
 
-    const dates = classData.dates
-    const months = params.months?.length
-      ? params.months.map(month => ({ month, label: monthLabel(month) }))
-      : Array.from(new Set(dates.map(tanggal => Number(tanggal.slice(5, 7)))))
-        .map(month => ({ month, label: monthLabel(month) }))
+  return {
+    error: null,
+    sections: built.filter(Boolean),
+  }
+}
 
-    const rows = classData.siswa.map((siswa, idx) => {
-      const dayMap = new Map((classData.statusByStudent.get(siswa.id) || []).map(day => [day.tanggal, day]))
-      const totals = emptyMonitoringTotals()
-      const cells = dates.map(tanggal => {
+function buildMonitoringSection(
+  classData: NonNullable<Awaited<ReturnType<typeof getFinalAttendanceForClass>>>,
+  params: { mode: MonitoringPrintMode; tglMulai: string; tglSelesai: string; months?: number[]; labelPeriode?: string },
+) {
+  const dates = classData.dates
+  const months = params.months?.length
+    ? params.months.map(month => ({ month, label: monthLabel(month) }))
+    : Array.from(new Set(dates.map(tanggal => Number(tanggal.slice(5, 7)))))
+      .map(month => ({ month, label: monthLabel(month) }))
+
+  const rows = classData.siswa.map((siswa, idx) => {
+    const dayMap = new Map((classData.statusByStudent.get(siswa.id) || []).map(day => [day.tanggal, day]))
+    const totals = emptyMonitoringTotals()
+    // Mode semester hanya memakai total per bulan; sel per tanggal tidak dikirim
+    // agar payload cetak satu tingkat tetap ringan.
+    const cells = params.mode === 'bulanan'
+      ? dates.map(tanggal => {
         const mark = monitoringPrintMark(dayMap.get(tanggal)?.status_akhir)
         totals[mark] += 1
         return { tanggal, mark }
       })
+      : []
 
-      const monthTotals = months.map(({ month, label }) => {
-        const total = emptyMonitoringTotals()
-        for (const tanggal of dates) {
-          if (Number(tanggal.slice(5, 7)) !== month) continue
-          const mark = monitoringPrintMark(dayMap.get(tanggal)?.status_akhir)
-          total[mark] += 1
-        }
-        return { month, label, ...total }
-      })
-
-      const semesterTotal = monthTotals.reduce((acc, item) => {
-        for (const code of MONITORING_CODES) acc[code] += item[code]
-        return acc
-      }, emptyMonitoringTotals())
-
-      return {
-        siswa_id: siswa.id,
-        urut: idx + 1,
-        nis: siswa.nis_lokal || siswa.nisn || '-',
-        nama_lengkap: siswa.nama_lengkap,
-        jenis_kelamin: siswa.jenis_kelamin || '',
-        cells,
-        totals,
-        monthTotals,
-        semesterTotal,
+    const monthTotals = months.map(({ month, label }) => {
+      const total = emptyMonitoringTotals()
+      for (const tanggal of dates) {
+        if (Number(tanggal.slice(5, 7)) !== month) continue
+        const mark = monitoringPrintMark(dayMap.get(tanggal)?.status_akhir)
+        total[mark] += 1
       }
+      return { month, label, ...total }
     })
 
-    sections.push({
-      mode: params.mode,
-      kelas: classData.kelas,
-      tglMulai: params.tglMulai,
-      tglSelesai: params.tglSelesai,
-      labelPeriode: params.labelPeriode,
-      dates,
-      months,
-      rows,
-    })
-  }
+    const semesterTotal = monthTotals.reduce((acc, item) => {
+      for (const code of MONITORING_CODES) acc[code] += item[code]
+      return acc
+    }, emptyMonitoringTotals())
+
+    return {
+      siswa_id: siswa.id,
+      urut: idx + 1,
+      nis: siswa.nis_lokal || siswa.nisn || '-',
+      nama_lengkap: siswa.nama_lengkap,
+      jenis_kelamin: siswa.jenis_kelamin || '',
+      cells,
+      totals,
+      monthTotals,
+      semesterTotal,
+    }
+  })
 
   return {
-    error: null,
-    sections,
+    mode: params.mode,
+    kelas: classData.kelas,
+    tglMulai: params.tglMulai,
+    tglSelesai: params.tglSelesai,
+    labelPeriode: params.labelPeriode,
+    dates,
+    months,
+    rows,
   }
 }
 

@@ -1,8 +1,11 @@
 import { formatNamaKelas } from '@/lib/utils'
 import { readReplacementScopes } from '@/lib/teacher-leave-period'
 import {
+  enumerateDateStrings,
   getEffectiveDatesInRange,
+  getKalenderEventsForRange,
   getKbmExceptionsForRange,
+  kalenderDateStatusFromEvents,
   splitTeachingSlotsByExceptions,
 } from '@/lib/kalender-pendidikan'
 import { ensureSchemaOnce } from '@/lib/schema-guard'
@@ -198,13 +201,49 @@ export async function getAccessibleWaliKelasClasses(db: D1Database, userId: stri
   }))
 }
 
+/**
+ * Data yang identik untuk semua kelas pada rentang tanggal yang sama. Dipakai
+ * saat mencetak banyak kelas sekaligus (mis. satu tingkat) agar tahun ajaran,
+ * event kalender, dan pengecualian KBM cukup dibaca sekali, bukan per kelas.
+ */
+export type FinalAttendanceSharedContext = {
+  startDate: string
+  endDate: string
+  ta: { id: string; jam_pelajaran: string | null } | null
+  kalenderEvents: Awaited<ReturnType<typeof getKalenderEventsForRange>>
+  kbmExceptions: Awaited<ReturnType<typeof getKbmExceptionsForRange>>
+}
+
+export async function prefetchFinalAttendanceShared(
+  db: D1Database,
+  startDate: string,
+  endDate: string,
+): Promise<FinalAttendanceSharedContext> {
+  const [ta, kalenderEvents, kbmExceptions] = await Promise.all([
+    db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE is_active = 1 LIMIT 1').first<{ id: string; jam_pelajaran: string | null }>(),
+    getKalenderEventsForRange(db, startDate, endDate),
+    getKbmExceptionsForRange(db, startDate, endDate),
+  ])
+  return { startDate, endDate, ta: ta ?? null, kalenderEvents, kbmExceptions }
+}
+
 export async function getFinalAttendanceForClass(
   db: D1Database,
   kelasId: string,
   startDate: string,
   endDate: string,
-  options?: { tahunAjaranId?: string; siswaId?: string; siswaIds?: string[]; fresh?: boolean; historicalStudentId?: string }
+  options?: {
+    tahunAjaranId?: string; siswaId?: string; siswaIds?: string[]; fresh?: boolean; historicalStudentId?: string
+    /** Konteks bersama untuk rentang yang sama; hanya dipakai untuk TA aktif. */
+    shared?: FinalAttendanceSharedContext
+    /** Cetak massal: jangan simpan hasil besar ke mem-cache agar memory isolate tetap kecil. */
+    skipCacheWrite?: boolean
+  }
 ): Promise<FinalAttendanceClassData | null> {
+  const shared = options?.shared && !options.tahunAjaranId
+    && options.shared.startDate === startDate && options.shared.endDate === endDate
+    ? options.shared
+    : null
   // Include the clock minute: cached temporary results must expire at the KBM boundary.
   // Official history reports supply a class/semester context independently of
   // the student's current class or active status. Live callers keep their roster.
@@ -244,9 +283,11 @@ export async function getFinalAttendanceForClass(
     db.prepare(`SELECT id, nama_lengkap, nisn, nis_lokal, jenis_kelamin, foto_url
       FROM siswa WHERE ${historicalStudentId ? '1 = 1' : "kelas_id = ? AND status = 'aktif'"} ${studentSql('id')}
       ORDER BY nama_lengkap`).bind(...currentClassBinds, ...(selectedIds || [])).all<StudentRow>(),
-    options?.tahunAjaranId
-      ? db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE id = ? LIMIT 1').bind(options.tahunAjaranId).first<{ id: string; jam_pelajaran: string | null }>()
-      : db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE is_active = 1 LIMIT 1').first<{ id: string; jam_pelajaran: string | null }>(),
+    shared
+      ? Promise.resolve(shared.ta)
+      : options?.tahunAjaranId
+        ? db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE id = ? LIMIT 1').bind(options.tahunAjaranId).first<{ id: string; jam_pelajaran: string | null }>()
+        : db.prepare('SELECT id, jam_pelajaran FROM tahun_ajaran WHERE is_active = 1 LIMIT 1').first<{ id: string; jam_pelajaran: string | null }>(),
   ])
 
   if (!kelas) {
@@ -254,10 +295,12 @@ export async function getFinalAttendanceForClass(
   }
 
   const siswaList = siswaRes.results || []
-  const dates = (await getEffectiveDatesInRange(db, startDate, endDate, {
-    kelasId: kelas.id,
-    tingkat: Number(kelas.tingkat),
-  }))
+  const kalenderScope = { kelasId: kelas.id, tingkat: Number(kelas.tingkat) }
+  const effectiveDates = shared
+    ? enumerateDateStrings(startDate, endDate)
+      .filter(tanggal => kalenderDateStatusFromEvents(tanggal, shared.kalenderEvents, kalenderScope).isEffective)
+    : await getEffectiveDatesInRange(db, startDate, endDate, kalenderScope)
+  const dates = effectiveDates
     .filter(tanggal => !kelas.kbm_nonaktif_mulai || kelas.kbm_nonaktif_mulai > tanggal)
 
   const [jadwalRes, absensiRes, waliRes, izinRes, izinKeluarRes, sesiRes] = await Promise.all([
@@ -340,7 +383,7 @@ export async function getFinalAttendanceForClass(
   ])
 
   const exceptionsByDate = new Map<string, Awaited<ReturnType<typeof getKbmExceptionsForRange>>>()
-  for (const exception of await getKbmExceptionsForRange(db, startDate, endDate)) {
+  for (const exception of shared ? shared.kbmExceptions : await getKbmExceptionsForRange(db, startDate, endDate)) {
     if (!exceptionsByDate.has(exception.tanggal)) exceptionsByDate.set(exception.tanggal, [])
     exceptionsByDate.get(exception.tanggal)!.push(exception)
   }
@@ -692,7 +735,7 @@ export async function getFinalAttendanceForClass(
     siswa: siswaList,
     statusByStudent,
   }
-  if (!options?.fresh) setMemCache(cacheKey, result, 60_000)
+  if (!options?.fresh && !options?.skipCacheWrite) setMemCache(cacheKey, result, 60_000)
   return result
 }
 

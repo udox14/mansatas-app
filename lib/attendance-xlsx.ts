@@ -209,7 +209,7 @@ export async function buildAttendanceWorkbook(input: {
     const scope = input.data?.scope
     const scopeLabel = scope?.mode === 'siswa'
       ? `Per Siswa: ${formatNamaCetak(scope.siswa?.nama_lengkap)} - Kelas ${scope.kelas_label || '-'}`
-      : `Per Kelas: ${scope?.kelas_label || '-'}`
+      : `${scope?.mode === 'tingkat' ? 'Per Tingkat' : 'Per Kelas'}: ${scope?.kelas_label || '-'}`
     const sheet = createSheet(
       `Catatan Absen oleh Guru - ${scopeLabel}`,
       input.periodLabel || '',

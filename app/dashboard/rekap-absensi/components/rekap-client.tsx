@@ -1040,6 +1040,8 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
   const [monitoringMode, setMonitoringMode] = useState<'bulanan' | 'semester'>('bulanan')
   const [tingkat, setTingkat] = useState(initialTingkat)
   const [kelasId, setKelasId] = useState('')
+  // Cakupan cetak: satu kelas atau seluruh kelas pada tingkat terpilih.
+  const [cakupan, setCakupan] = useState<'kelas' | 'tingkat'>('kelas')
   const [tanggal, setTanggal] = useState(today())
   const [tglMulai, setTglMulai] = useState(monthStart())
   const [tglSelesai, setTglSelesai] = useState(today())
@@ -1090,13 +1092,19 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
     }
   }, [collectiveStatusCodes, printStatusPreferencesLoaded])
 
-  const configKey = JSON.stringify([selectedChoice, catatanMode, mode, absencePeriod, absenceMonth, printStatusCodes, tingkat, kelasId, tanggal, tglMulai, tglSelesai, bulan, tahun, tahunAjaranStart, semester, siswaId, paper, resolvedOrientation])
+  const supportsTingkat = printKind === 'monitoring' || printKind === 'kelas' || printKind === 'tidak-hadir'
+    || (printKind === 'catatan-guru' && catatanMode === 'kelas')
+  const perTingkat = supportsTingkat && cakupan === 'tingkat'
+  const targetKelasId = perTingkat ? undefined : kelasId
+  const configKey = JSON.stringify([selectedChoice, cakupan, catatanMode, mode, absencePeriod, absenceMonth, printStatusCodes, tingkat, kelasId, tanggal, tglMulai, tglSelesai, bulan, tahun, tahunAjaranStart, semester, siswaId, paper, resolvedOrientation])
   useEffect(() => {
     setPreviewHtml(null)
     setError(null)
   }, [configKey])
 
-  const kelasByTingkat = useMemo(() => filterOptions.kelas.filter(k => k.tingkat === Number(tingkat)), [filterOptions.kelas, tingkat])
+  const kelasByTingkat = useMemo(() => filterOptions.kelas
+    .filter(k => k.tingkat === Number(tingkat))
+    .sort((a, b) => KELAS_COLLATOR.compare(a.label, b.label)), [filterOptions.kelas, tingkat])
   const absenceRange = useMemo(() => {
     if (absencePeriod === 'hari') return { start: tanggal, end: tanggal }
     if (absencePeriod === 'minggu') return /^\d{4}-\d{2}-\d{2}$/.test(tanggal) ? weekRange(tanggal) : { start: '', end: '' }
@@ -1165,7 +1173,8 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
         const monthNum = Number(bulan)
         const range = monthRange(yearNum, monthNum)
         nextPrintData = await getCetakMonitoringSiswa({
-          kelasId,
+          kelasId: targetKelasId,
+          tingkat: Number(tingkat),
           mode: 'bulanan',
           tglMulai: range.start,
           tglSelesai: range.end,
@@ -1175,7 +1184,8 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
       } else {
         const range = semesterRange(Number(tahunAjaranStart), semester)
         nextPrintData = await getCetakMonitoringSiswa({
-          kelasId,
+          kelasId: targetKelasId,
+          tingkat: Number(tingkat),
           mode: 'semester',
           tglMulai: range.start,
           tglSelesai: range.end,
@@ -1189,7 +1199,8 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
         tanggal,
         tglMulai,
         tglSelesai,
-        kelasId,
+        kelasId: targetKelasId,
+        tingkat: Number(tingkat),
       })
     } else if (printKind === 'tidak-hadir') {
       nextPrintData = await getSiswaTidakHadir({
@@ -1197,7 +1208,7 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
         tglSelesai: absenceRange.end,
         status: 'SEMUA',
         tingkat: Number(tingkat),
-        kelasId,
+        kelasId: targetKelasId,
       })
     } else if (printKind === 'catatan-guru') {
       nextPrintData = await getCatatanAbsenOlehGuru({
@@ -1210,7 +1221,7 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
           return []
         }),
         tingkat: Number(tingkat),
-        kelasId,
+        kelasId: targetKelasId,
         siswaId: catatanMode === 'siswa' ? siswaId : undefined,
       })
     } else if (siswaId) {
@@ -1240,8 +1251,8 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
       flushSync(() => root.render(
         printKind === 'monitoring' ? <PrintMonitoringSiswa data={data} paper={paper} orientation={resolvedOrientation} selectedStatusCodes={printStatusCodes} />
           : printKind === 'kelas' ? <PrintKelas data={data} mode={mode} tanggal={tanggal} tglMulai={tglMulai} tglSelesai={tglSelesai} paper={paper} orientation={resolvedOrientation} selectedStatusCodes={printStatusCodes} />
-            : printKind === 'tidak-hadir' ? <PrintTidakHadir data={data} tglMulai={absenceRange.start} tglSelesai={absenceRange.end} paper={paper} orientation={resolvedOrientation} selectedStatusCodes={printStatusCodes} />
-              : <PrintCatatanAbsenGuru data={data} tglMulai={absenceRange.start} tglSelesai={absenceRange.end} paper={paper} orientation={resolvedOrientation} selectedStatusCodes={printStatusCodes} />
+            : printKind === 'tidak-hadir' ? <PrintTidakHadir data={data} groupByKelas={perTingkat} tglMulai={absenceRange.start} tglSelesai={absenceRange.end} paper={paper} orientation={resolvedOrientation} selectedStatusCodes={printStatusCodes} />
+              : <PrintCatatanAbsenGuru data={data} groupByKelas={perTingkat} tglMulai={absenceRange.start} tglSelesai={absenceRange.end} paper={paper} orientation={resolvedOrientation} selectedStatusCodes={printStatusCodes} />
       ))
       container.querySelectorAll('img').forEach(img => { img.src = new URL(img.getAttribute('src') || '', window.location.origin).href })
       body = container.innerHTML
@@ -1270,8 +1281,8 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       data,
       selectedStatusCodes: printStatusCodes,
       filename: printKind === 'catatan-guru'
-        ? `catatan-absen-oleh-guru-${catatanMode}-${period}`
-        : `rekap-absensi-${printKind}-${period}`,
+        ? `catatan-absen-oleh-guru-${perTingkat ? `kelas-${tingkat}` : catatanMode}-${period}`
+        : `rekap-absensi-${printKind}${perTingkat ? `-kelas-${tingkat}` : ''}-${period}`,
       periodLabel: printKind === 'monitoring'
         ? (monitoringMode === 'bulanan' ? `${MONTH_OPTIONS[Number(bulan) - 1]} ${tahun}` : semesterRange(Number(tahunAjaranStart), semester).label)
         : printKind === 'tidak-hadir' || printKind === 'catatan-guru' ? `${fmtTgl(absenceRange.start)}${absenceRange.start !== absenceRange.end ? ` s/d ${fmtTgl(absenceRange.end)}` : ''}`
@@ -1280,7 +1291,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
   }
 
   const needsStudent = printKind === 'siswa' || (printKind === 'catatan-guru' && catatanMode === 'siswa')
-  const ready = Boolean(selectedChoice && (printKind === 'siswa' ? siswaKelasId : kelasId) && (!needsStudent || siswaId))
+  const ready = Boolean(selectedChoice && (printKind === 'siswa' ? siswaKelasId : perTingkat ? tingkat : kelasId) && (!needsStudent || siswaId))
   const performAction = async (action: 'print' | 'preview' | 'excel') => {
     if (busy.current || loadingStudents || !ready) return
     const range = printKind === 'monitoring'
@@ -1339,6 +1350,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
                 setPrintKind(choice.kind)
                 if (choice.monitoringMode) setMonitoringMode(choice.monitoringMode)
                 setOrientation('portrait')
+                setCakupan('kelas')
                 setKelasId('')
                 setSiswaKelasId('')
                 setSiswaId('')
@@ -1412,6 +1424,16 @@ tr { break-inside: avoid; page-break-inside: avoid; }
               ))}
             </div>
           )}
+          {supportsTingkat && (
+            <div role="group" aria-label="Cakupan cetak" className="flex w-full gap-1 rounded-lg bg-muted p-1 sm:w-auto">
+              {([['kelas', 'Satu Kelas'], ['tingkat', `Semua Kelas ${tingkat}`]] as const).map(([value, label]) => (
+                <Button key={value} type="button" size="sm" variant={cakupan === value ? 'secondary' : 'ghost'} aria-pressed={cakupan === value}
+                  onClick={() => { setCakupan(value); setPreviewHtml(null) }} className="flex-1 sm:flex-none">
+                  {label}
+                </Button>
+              ))}
+            </div>
+          )}
           {printKind === 'kelas' || printKind === 'monitoring' || printKind === 'tidak-hadir' || printKind === 'catatan-guru' ? (
             <>
               <AngkatanSelect value={tingkat} onChange={(v) => {
@@ -1421,7 +1443,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
                 setSiswaList([])
                 setPreviewHtml(null)
               }} options={filterOptions.angkatan} />
-              <div>
+              {!perTingkat && <div>
                 <Label className="text-xs text-slate-500">Kelas</Label>
                 <Select value={kelasId} onValueChange={(v) => {
                   setKelasId(v)
@@ -1437,7 +1459,12 @@ tr { break-inside: avoid; page-break-inside: avoid; }
                     {kelasByTingkat.map(k => <SelectItem key={k.id} value={k.id}>{k.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
-              </div>
+              </div>}
+              {perTingkat && (
+                <p className="self-center text-xs text-slate-500 sm:pb-2">
+                  {kelasByTingkat.length} kelas ({kelasByTingkat[0]?.label}{kelasByTingkat.length > 1 ? ` s/d ${kelasByTingkat[kelasByTingkat.length - 1]?.label}` : ''}), tiap kelas di halaman terpisah.
+                </p>
+              )}
               {printKind === 'catatan-guru' && catatanMode === 'siswa' && (
                 <div>
                   <Label className="text-xs text-slate-500">Siswa</Label>
@@ -1590,6 +1617,48 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       </div>}
     </section>
   )
+}
+
+const KELAS_COLLATOR = new Intl.Collator('id', { numeric: true, sensitivity: 'base' })
+
+/** Kelompokkan baris per kelas mengikuti urutan alami kelas dari server (10-1, 10-2, ..., 10-10). */
+function groupRowsByKelas(rows: any[], kelasOrder: string[] | undefined) {
+  const groups = new Map<string, any[]>()
+  for (const label of kelasOrder || []) groups.set(label, [])
+  for (const row of rows) {
+    const label = row.kelas_label || '-'
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label)!.push(row)
+  }
+  return Array.from(groups.entries())
+    .filter(([, items]) => items.length > 0)
+    .sort(([a], [b]) => KELAS_COLLATOR.compare(a, b))
+}
+
+type GroupedPrintPage = { kelasLabel: string | null; rows: any[]; groupRows: any[]; pageInGroup: number; pagesInGroup: number; offset: number }
+
+/** Pecah baris menjadi halaman; bila per tingkat, tiap kelas mulai di halaman baru dengan nomor urut sendiri. */
+function paginateRows(rows: any[], perPage: number, groupByKelas: boolean, kelasOrder?: string[]): GroupedPrintPage[] {
+  const groups: Array<[string | null, any[]]> = groupByKelas ? groupRowsByKelas(rows, kelasOrder) : [[null, rows]]
+  if (groups.length === 0) groups.push([null, []])
+  return groups.flatMap(([kelasLabel, groupRows]) => {
+    const pagesInGroup = Math.max(1, Math.ceil(groupRows.length / perPage))
+    return Array.from({ length: pagesInGroup }, (_, pageInGroup) => ({
+      kelasLabel, groupRows, pageInGroup, pagesInGroup, offset: pageInGroup * perPage,
+      rows: groupRows.slice(pageInGroup * perPage, (pageInGroup + 1) * perPage),
+    }))
+  })
+}
+
+function absentSummary(rows: any[]) {
+  return rows.reduce((total: Record<string, number>, row: any) => {
+    total.total += 1
+    const code = attendanceStatusCode(row.status)
+    if (code === 'S') total.sakit += 1
+    if (code === 'I') total.izin += 1
+    if (code === 'A') total.alfa += 1
+    return total
+  }, { total: 0, sakit: 0, izin: 0, alfa: 0 })
 }
 
 const PRINT_FONT = '"Book Antiqua", "Palatino Linotype", Palatino, "Times New Roman", serif'
@@ -1996,8 +2065,9 @@ function PrintKelas({ data, mode, tanggal, tglMulai, tglSelesai, paper, orientat
   )
 }
 
-function PrintTidakHadir({ data, tglMulai, tglSelesai, paper, orientation, selectedStatusCodes }: {
+function PrintTidakHadir({ data, groupByKelas = false, tglMulai, tglSelesai, paper, orientation, selectedStatusCodes }: {
   data: any
+  groupByKelas?: boolean
   tglMulai: string
   tglSelesai: string
   paper: PrintPaper
@@ -2008,38 +2078,35 @@ function PrintTidakHadir({ data, tglMulai, tglSelesai, paper, orientation, selec
 
   const rows = (data?.data || []).filter((row: any) => isSelectedPrintStatus(row.status, selectedStatusCodes))
   const perPage = orientation === 'landscape' ? 25 : 20
-  const pages = Array.from({ length: Math.max(1, Math.ceil(rows.length / perPage)) }, (_, index) => rows.slice(index * perPage, (index + 1) * perPage))
+  const pages = paginateRows(rows, perPage, groupByKelas, data?.kelasOrder)
   const statusLabel = selectedStatusLegend(selectedStatusCodes)
   const periode = `${fmtTgl(tglMulai)}${tglMulai !== tglSelesai ? ` s/d ${fmtTgl(tglSelesai)}` : ''}`
-  const summary = rows.reduce((total: Record<string, number>, row: any) => {
-    total.total += 1
-    const code = attendanceStatusCode(row.status)
-    if (code === 'S') total.sakit += 1
-    if (code === 'I') total.izin += 1
-    if (code === 'A') total.alfa += 1
-    return total
-  }, { total: 0, sakit: 0, izin: 0, alfa: 0 })
-  const summaryItems: Array<{ label: string; value: number }> = [
-    { label: 'Total kejadian', value: summary.total || 0 },
-    ...[
-      { code: 'S' as PrintStatusCode, label: 'Sakit', value: summary.sakit || 0 },
-      { code: 'I' as PrintStatusCode, label: 'Izin', value: summary.izin || 0 },
-      { code: 'A' as PrintStatusCode, label: 'Alfa', value: summary.alfa || 0 },
-    ].filter(item => selectedStatusCodes.includes(item.code)),
-  ]
+  const summaryItemsFor = (groupRows: any[]): Array<{ label: string; value: number }> => {
+    const summary = absentSummary(groupRows)
+    return [
+      { label: 'Total kejadian', value: summary.total || 0 },
+      ...[
+        { code: 'S' as PrintStatusCode, label: 'Sakit', value: summary.sakit || 0 },
+        { code: 'I' as PrintStatusCode, label: 'Izin', value: summary.izin || 0 },
+        { code: 'A' as PrintStatusCode, label: 'Alfa', value: summary.alfa || 0 },
+      ].filter(item => selectedStatusCodes.includes(item.code)),
+    ]
+  }
 
   return (
     <>
-      {pages.map((pageRows: any[], pageIndex: number) => (
+      {pages.map((page, pageIndex) => {
+        const pageRows = page.rows
+        return (
         <div key={pageIndex} className={pageIndex > 0 ? 'page-break' : ''} style={printablePageStyle(paper, orientation)}>
           <PrintHeader
             title="Daftar Siswa Tidak Hadir"
-            subtitle={`${periode} | Status: ${statusLabel}${pages.length > 1 ? ` | Halaman ${pageIndex + 1}/${pages.length}` : ''}`}
+            subtitle={`${page.kelasLabel ? `Kelas ${page.kelasLabel} | ` : ''}${periode} | Status: ${statusLabel}${page.pagesInGroup > 1 ? ` | Halaman ${page.pageInGroup + 1}/${page.pagesInGroup}` : ''}`}
             orientation={orientation}
           />
-          {pageIndex === 0 && (
+          {page.pageInGroup === 0 && (
             <div style={{ display: 'flex', gap: '8pt', marginBottom: '10pt', fontSize: '9pt' }}>
-              {summaryItems.map(item => (
+              {summaryItemsFor(page.groupRows).map(item => (
                 <div key={item.label} style={{ border: PRINT_BORDER, padding: '4pt 8pt', minWidth: '62pt' }}>
                   <div style={{ fontSize: '7pt' }}>{item.label}</div>
                   <div style={{ fontWeight: 700, fontSize: '12pt', lineHeight: 1.1 }}>{item.value}</div>
@@ -2068,7 +2135,7 @@ function PrintTidakHadir({ data, tglMulai, tglSelesai, paper, orientation, selec
               <tbody>
                 {pageRows.map((row: any, index: number) => (
                   <tr key={`${row.siswa_id}-${row.tanggal}`}>
-                    <td style={{ ...printTd, textAlign: 'center' }}>{pageIndex * perPage + index + 1}</td>
+                    <td style={{ ...printTd, textAlign: 'center' }}>{page.offset + index + 1}</td>
                     <td style={{ ...printTd, textAlign: 'center', whiteSpace: 'normal' }}>{fmtTgl(row.tanggal)}<br /><span style={{ fontSize: '7pt' }}>{row.hariNama}</span></td>
                     <td style={{ ...printTd, whiteSpace: 'normal' }}>{formatNamaCetak(row.nama_lengkap)}</td>
                     <td style={{ ...printTd, textAlign: 'center', whiteSpace: 'normal' }}>{row.kelas_label}</td>
@@ -2087,13 +2154,15 @@ function PrintTidakHadir({ data, tglMulai, tglSelesai, paper, orientation, selec
             <span>Mengetahui, Wali Kelas / Petugas</span>
           </div>
         </div>
-      ))}
+        )
+      })}
     </>
   )
 }
 
-function PrintCatatanAbsenGuru({ data, tglMulai, tglSelesai, paper, orientation, selectedStatusCodes }: {
+function PrintCatatanAbsenGuru({ data, groupByKelas = false, tglMulai, tglSelesai, paper, orientation, selectedStatusCodes }: {
   data: any
+  groupByKelas?: boolean
   tglMulai: string
   tglSelesai: string
   paper: PrintPaper
@@ -2104,32 +2173,29 @@ function PrintCatatanAbsenGuru({ data, tglMulai, tglSelesai, paper, orientation,
 
   const rows = (data?.data || []).filter((row: any) => isSelectedPrintStatus(row.status, selectedStatusCodes))
   const isPerSiswa = data?.scope?.mode === 'siswa'
-  const scopeLabel = isPerSiswa ? 'Per Siswa' : `Per Kelas: ${data?.scope?.kelas_label || '-'}`
   const perPage = orientation === 'landscape' ? 18 : 12
-  const pages = Array.from({ length: Math.max(1, Math.ceil(rows.length / perPage)) }, (_, index) => rows.slice(index * perPage, (index + 1) * perPage))
+  const pages = paginateRows(rows, perPage, groupByKelas && !isPerSiswa, data?.kelasOrder)
+  const scopeLabelFor = (kelasLabel: string | null) => isPerSiswa ? 'Per Siswa' : `Per Kelas: ${kelasLabel || data?.scope?.kelas_label || '-'}`
   const periode = `${fmtTgl(tglMulai)}${tglMulai !== tglSelesai ? ` s/d ${fmtTgl(tglSelesai)}` : ''}`
-  const summary = rows.reduce((total: Record<string, number>, row: any) => {
-    total.total += 1
-    const code = attendanceStatusCode(row.status)
-    if (code === 'S') total.sakit += 1
-    if (code === 'I') total.izin += 1
-    if (code === 'A') total.alfa += 1
-    return total
-  }, { total: 0, sakit: 0, izin: 0, alfa: 0 })
-  const summaryItems = [
-    { code: null, label: 'Total catatan', value: summary.total },
-    { code: 'S', label: 'Sakit', value: summary.sakit },
-    { code: 'I', label: 'Izin', value: summary.izin },
-    { code: 'A', label: 'Alfa', value: summary.alfa },
-  ].filter(item => item.code === null || selectedStatusCodes.includes(item.code as PrintStatusCode))
+  const summaryItemsFor = (groupRows: any[]) => {
+    const summary = absentSummary(groupRows)
+    return [
+      { code: null, label: 'Total catatan', value: summary.total },
+      { code: 'S', label: 'Sakit', value: summary.sakit },
+      { code: 'I', label: 'Izin', value: summary.izin },
+      { code: 'A', label: 'Alfa', value: summary.alfa },
+    ].filter(item => item.code === null || selectedStatusCodes.includes(item.code as PrintStatusCode))
+  }
 
   return (
     <>
-      {pages.map((pageRows: any[], pageIndex: number) => (
+      {pages.map((page, pageIndex) => {
+        const pageRows = page.rows
+        return (
         <div key={pageIndex} className={pageIndex > 0 ? 'page-break' : ''} style={printablePageStyle(paper, orientation)}>
           <PrintHeader
             title="Catatan Absen oleh Guru"
-            subtitle={`${scopeLabel} | ${periode} | Status: ${selectedStatusLegend(selectedStatusCodes)}${pages.length > 1 ? ` | Halaman ${pageIndex + 1}/${pages.length}` : ''}`}
+            subtitle={`${scopeLabelFor(page.kelasLabel)} | ${periode} | Status: ${selectedStatusLegend(selectedStatusCodes)}${page.pagesInGroup > 1 ? ` | Halaman ${page.pageInGroup + 1}/${page.pagesInGroup}` : ''}`}
             orientation={orientation}
           />
           {isPerSiswa && pageIndex === 0 && (
@@ -2141,9 +2207,9 @@ function PrintCatatanAbsenGuru({ data, tglMulai, tglSelesai, paper, orientation,
               </tbody>
             </table>
           )}
-          {pageIndex === 0 && (
+          {page.pageInGroup === 0 && (
             <div style={{ display: 'flex', gap: '8pt', marginBottom: '10pt', fontSize: '9pt' }}>
-              {summaryItems.map(item => (
+              {summaryItemsFor(page.groupRows).map(item => (
                 <div key={item.label} style={{ border: PRINT_BORDER, padding: '4pt 8pt', minWidth: '62pt' }}>
                   <div style={{ fontSize: '7pt' }}>{item.label}</div>
                   <div style={{ fontWeight: 700, fontSize: '12pt', lineHeight: 1.1 }}>{item.value}</div>
@@ -2175,7 +2241,7 @@ function PrintCatatanAbsenGuru({ data, tglMulai, tglSelesai, paper, orientation,
               <tbody>
                 {pageRows.map((row: any, index: number) => (
                   <tr key={row.id || `${row.siswa_id}-${row.tanggal}-${row.jam_ke_mulai}`}>
-                    <td style={{ ...printTd, textAlign: 'center' }}>{pageIndex * perPage + index + 1}</td>
+                    <td style={{ ...printTd, textAlign: 'center' }}>{page.offset + index + 1}</td>
                     <td style={{ ...printTd, textAlign: 'center', whiteSpace: 'normal' }}>{fmtTgl(row.tanggal)}{!isPerSiswa && <><br /><span style={{ fontSize: '6pt' }}>{row.hariNama}</span></>}</td>
                     {!isPerSiswa && <td style={{ ...printTd, whiteSpace: 'normal' }}>{formatNamaCetak(row.nama_lengkap)}</td>}
                     {!isPerSiswa && <td style={{ ...printTd, textAlign: 'center', whiteSpace: 'normal' }}>{row.kelas_label}</td>}
@@ -2197,7 +2263,8 @@ function PrintCatatanAbsenGuru({ data, tglMulai, tglSelesai, paper, orientation,
             <span>Mengetahui, Wali Kelas / Petugas</span>
           </div>
         </div>
-      ))}
+        )
+      })}
     </>
   )
 }
