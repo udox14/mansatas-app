@@ -1280,6 +1280,9 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       mode,
       data,
       selectedStatusCodes: printStatusCodes,
+      paper,
+      orientation: resolvedOrientation,
+      groupByKelas: perTingkat,
       filename: printKind === 'catatan-guru'
         ? `catatan-absen-oleh-guru-${perTingkat ? `kelas-${tingkat}` : catatanMode}-${period}`
         : `rekap-absensi-${printKind}${perTingkat ? `-kelas-${tingkat}` : ''}-${period}`,
@@ -1405,12 +1408,14 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       <Card className="shadow-none">
         <CardContent className="p-5">
       <fieldset aria-label={`Konfigurasi ${selectedPrint.label}`} disabled={loading || loadingStudents} inert={loading || loadingStudents} className="min-w-0">
-        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end max-sm:[&_input]:w-full max-sm:[&_[role=combobox]]:w-full">
+        <div className="mb-4 space-y-3 max-sm:[&_input]:w-full max-sm:[&_[role=combobox]]:w-full">
+        {(printKind === 'kelas' || printKind === 'catatan-guru' || supportsTingkat) && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           {printKind === 'kelas' && (
-            <div role="group" aria-label="Periode rekap kelas" className="flex gap-1 rounded-lg bg-muted p-1">
+            <div role="group" aria-label="Periode rekap kelas" className="flex w-full gap-1 rounded-lg bg-muted p-1 sm:w-auto">
               {([['hari', 'Per Hari'], ['rentang', 'Rentang Tanggal']] as const).map(([value, label]) => (
                 <Button key={value} type="button" size="sm" variant={mode === value ? 'secondary' : 'ghost'} aria-pressed={mode === value}
-                  onClick={() => { setMode(value); setPreviewHtml(null) }}>{label}</Button>
+                  onClick={() => { setMode(value); setPreviewHtml(null) }} className="flex-1 sm:flex-none">{label}</Button>
               ))}
             </div>
           )}
@@ -1434,15 +1439,20 @@ tr { break-inside: avoid; page-break-inside: avoid; }
               ))}
             </div>
           )}
+        </div>
+        )}
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
           {printKind === 'kelas' || printKind === 'monitoring' || printKind === 'tidak-hadir' || printKind === 'catatan-guru' ? (
             <>
-              <AngkatanSelect value={tingkat} onChange={(v) => {
-                setTingkat(v)
-                setKelasId('')
-                setSiswaId('')
-                setSiswaList([])
-                setPreviewHtml(null)
-              }} options={filterOptions.angkatan} />
+              <div className="w-full sm:w-auto">
+                <AngkatanSelect value={tingkat} onChange={(v) => {
+                  setTingkat(v)
+                  setKelasId('')
+                  setSiswaId('')
+                  setSiswaList([])
+                  setPreviewHtml(null)
+                }} options={filterOptions.angkatan} />
+              </div>
               {!perTingkat && <div>
                 <Label className="text-xs text-slate-500">Kelas</Label>
                 <Select value={kelasId} onValueChange={(v) => {
@@ -1460,11 +1470,6 @@ tr { break-inside: avoid; page-break-inside: avoid; }
                   </SelectContent>
                 </Select>
               </div>}
-              {perTingkat && (
-                <p className="self-center text-xs text-slate-500 sm:pb-2">
-                  {kelasByTingkat.length} kelas ({kelasByTingkat[0]?.label}{kelasByTingkat.length > 1 ? ` s/d ${kelasByTingkat[kelasByTingkat.length - 1]?.label}` : ''}), tiap kelas di halaman terpisah.
-                </p>
-              )}
               {printKind === 'catatan-guru' && catatanMode === 'siswa' && (
                 <div>
                   <Label className="text-xs text-slate-500">Siswa</Label>
@@ -1569,8 +1574,8 @@ tr { break-inside: avoid; page-break-inside: avoid; }
               <SelectTrigger className="mt-1 h-9 w-[135px] text-sm"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="portrait">Portrait</SelectItem><SelectItem value="landscape">Landscape</SelectItem></SelectContent>
             </Select>
-            {orientationHint && <p className="mt-1 max-w-[220px] text-[10px] text-slate-500">{orientationHint}</p>}
           </div>
+        </div>
         </div>
         <Dialog open={showPrintStatusOptions} onOpenChange={setShowPrintStatusOptions}>
           <DialogContent className="sm:max-w-lg">
