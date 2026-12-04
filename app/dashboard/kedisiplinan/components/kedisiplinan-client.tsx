@@ -11,9 +11,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import {
   Search, PlusCircle, Trash2, Pencil, Image as ImageIcon, AlertTriangle,
   ShieldCheck, BookOpen, FileSpreadsheet, Download, Loader2, ChevronLeft,
-  ChevronRight, User, X, ExternalLink
+  ChevronRight, User, X, ExternalLink, Printer
 } from 'lucide-react'
 import { FormModal } from './form-modal'
+import { CetakPelanggaranDialog, type KelasOption } from './cetak-pelanggaran-dialog'
 import { MasterModal } from './master-modal'
 import {
   hapusPelanggaran,
@@ -279,7 +280,7 @@ function DetailKasusModal({
 
 // ─── Main Component ──────────────────────────────────────────
 export function KedisiplinanClient({
-  currentUser, kasusList: allKasus, masterList, taAktifId, sanksiList = [], tingkatList = [], reviewableRecordIds = [], clarifications = [], initialTab = 'riwayat', showTabNavigation = true
+  currentUser, kasusList: allKasus, masterList, taAktifId, sanksiList = [], tingkatList = [], kelasList = [], reviewableRecordIds = [], clarifications = [], initialTab = 'riwayat', showTabNavigation = true
 }: {
   currentUser: { id: string, role: string, roles?: string[], nama: string }
   kasusList: DisciplineHistoryRecord[]
@@ -287,6 +288,7 @@ export function KedisiplinanClient({
   taAktifId?: string
   sanksiList?: SanksiConfig[]
   tingkatList?: string[]
+  kelasList?: KelasOption[]
   reviewableRecordIds?: string[]
   clarifications?: any[]
   initialTab?: 'riwayat' | 'kamus' | 'klarifikasi'
@@ -313,6 +315,7 @@ export function KedisiplinanClient({
 
   // Modal states
   const [isFormModalOpen, setIsFormModalOpen] = useState(false)
+  const [isCetakOpen, setIsCetakOpen] = useState(false)
   const [editKasusData, setEditKasusData] = useState<any>(null)
   const [detailStudentId, setDetailStudentId] = useState<string | null>(null)
   const detailRecords = detailStudentId ? allKasus.filter(row => row.siswa_id === detailStudentId) : []
@@ -588,6 +591,17 @@ export function KedisiplinanClient({
                     className="pl-8 h-8 text-sm rounded-md"
                   />
                 </div>
+                <Button variant="outline" size="sm" className="h-8 px-3 text-xs rounded-md shrink-0" onClick={() => setIsCetakOpen(true)}>
+                  <Printer className="h-3.5 w-3.5 mr-1" /> Cetak
+                </Button>
+                {isCetakOpen && (
+                  <CetakPelanggaranDialog
+                    kelasList={kelasList}
+                    tingkatList={tingkatList}
+                    hasActiveYear={Boolean(taAktifId)}
+                    onClose={() => setIsCetakOpen(false)}
+                  />
+                )}
                 {canInput && (
                   <div className="flex gap-2 shrink-0">
                     <Dialog open={isImportDialogOpen} onOpenChange={setIsImportDialogOpen}>

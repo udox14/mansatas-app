@@ -37,7 +37,7 @@ async function KedisiplinanDataFetcher({ currentUser, taAktifId, sanksiList, ini
   const db = await getDB()
   await ensureParentDisciplineSchema(db)
 
-  const [kasus, masterResult, tingkatResult, clarificationResult] = await Promise.all([
+  const [kasus, masterResult, tingkatResult, clarificationResult, kelasResult] = await Promise.all([
     loadDisciplineHistory(db),
     db.prepare(`SELECT id, kategori, nama_pelanggaran, poin FROM master_pelanggaran ORDER BY poin ASC`).all<any>(),
     db.prepare(`SELECT DISTINCT tingkat FROM kelas WHERE tingkat IS NOT NULL`).all<{ tingkat: string | number }>(),
@@ -48,6 +48,8 @@ async function KedisiplinanDataFetcher({ currentUser, taAktifId, sanksiList, ini
       ORDER BY CASE pdc.status WHEN 'baru' THEN 0 WHEN 'diproses' THEN 1 ELSE 2 END, pdc.created_at DESC
       LIMIT 100
     `).all<any>(),
+    db.prepare(`SELECT id, tingkat, nomor_kelas, kelompok FROM kelas WHERE tingkat IS NOT NULL`)
+      .all<{ id: string; tingkat: string | number; nomor_kelas: string | number; kelompok: string | null }>(),
   ])
 
   const formattedKasus = kasus.map(formatDisciplineHistoryRow)
@@ -68,6 +70,7 @@ async function KedisiplinanDataFetcher({ currentUser, taAktifId, sanksiList, ini
     taAktifId={taAktifId}
     sanksiList={sanksiList}
     tingkatList={tingkatList}
+    kelasList={kelasResult.results || []}
     reviewableRecordIds={reviewableRecordIds}
     clarifications={clarifications}
     initialTab={initialTab}
