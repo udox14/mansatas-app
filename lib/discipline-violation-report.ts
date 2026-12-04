@@ -18,7 +18,17 @@ export type DisciplineExportPeriod =
   | { kind: 'semua' }
   | { kind: 'rentang'; dari: string; sampai: string }
 
-export type DisciplineExportParams = { scope: DisciplineExportScope; period: DisciplineExportPeriod }
+export type DisciplineStudentSort = 'kelas' | 'nama' | 'poin' | 'jumlah'
+export type DisciplineItemSort = 'lama' | 'baru'
+export type DisciplineExportSort = { siswa: DisciplineStudentSort; tanggal: DisciplineItemSort }
+
+export const DEFAULT_DISCIPLINE_SORT: DisciplineExportSort = { siswa: 'kelas', tanggal: 'lama' }
+
+export type DisciplineExportParams = {
+  scope: DisciplineExportScope
+  period: DisciplineExportPeriod
+  sort: DisciplineExportSort
+}
 
 export type DisciplineViolationItem = { pelanggaran: string; tanggal: string; poin: number; pending: boolean }
 
@@ -77,7 +87,16 @@ export function parseDisciplineExportParams(params: URLSearchParams): Discipline
     period = { kind: 'rentang', dari, sampai }
   } else return { error: 'Periode cetak tidak valid.' }
 
-  return { scope, period }
+  const siswaSort = params.get('urut') || DEFAULT_DISCIPLINE_SORT.siswa
+  if (!['kelas', 'nama', 'poin', 'jumlah'].includes(siswaSort)) return { error: 'Urutan siswa tidak valid.' }
+  const tanggalSort = params.get('urutTanggal') || DEFAULT_DISCIPLINE_SORT.tanggal
+  if (tanggalSort !== 'lama' && tanggalSort !== 'baru') return { error: 'Urutan tanggal tidak valid.' }
+
+  return {
+    scope,
+    period,
+    sort: { siswa: siswaSort as DisciplineStudentSort, tanggal: tanggalSort },
+  }
 }
 
 export function getSanksiForPoin(poin: number, sanksiList: SanksiConfig[]): SanksiConfig | null {
@@ -113,11 +132,16 @@ export type DisciplineViolationRawRow = {
   publication_status: string
 }
 
-/** Kelompokkan baris mentah per siswa, urut kelas alami → nama → tanggal catat. */
+/**
+ * Kelompokkan baris mentah per siswa lalu urutkan sesuai pilihan:
+ * kelas alami → nama (default), nama, total poin terbanyak, atau jumlah pelanggaran terbanyak.
+ * Pelanggaran tiap siswa diurutkan menurut tanggal catat (terlama/terbaru dulu).
+ */
 export function groupDisciplineViolations(
   rows: DisciplineViolationRawRow[],
   totals: Record<string, number>,
   sanksiList: SanksiConfig[],
+  sort: DisciplineExportSort = DEFAULT_DISCIPLINE_SORT,
 ): DisciplineViolationStudent[] {
   const map = new Map<string, { row: DisciplineViolationRawRow; items: Array<DisciplineViolationItem & { createdAt: string }> }>()
   for (const row of rows) {
@@ -133,20 +157,30 @@ export function groupDisciplineViolations(
     map.set(row.siswa_id, entry)
   }
 
-  const groups = Array.from(map.values()).filter(group => group.items.length > 0)
-  groups.sort((a, b) => {
+  type Group = { row: DisciplineViolationRawRow; items: unknown[] }
+  const byKelas = (a: Group, b: Group) => {
     const ta = Number(a.row.tingkat ?? 99), tb = Number(b.row.tingkat ?? 99)
     if (ta !== tb) return ta - tb
-    const kelas = collator.compare(String(a.row.nomor_kelas ?? ''), String(b.row.nomor_kelas ?? ''))
+    return collator.compare(String(a.row.nomor_kelas ?? ''), String(b.row.nomor_kelas ?? ''))
       || collator.compare(a.row.kelompok || '', b.row.kelompok || '')
-    return kelas || collator.compare(a.row.nama_lengkap || '', b.row.nama_lengkap || '')
+  }
+  const byNama = (a: Group, b: Group) => collator.compare(a.row.nama_lengkap || '', b.row.nama_lengkap || '')
+  const poinOf = (g: Group) => Number(totals[g.row.siswa_id] ?? 0)
+
+  const groups = Array.from(map.values()).filter(group => group.items.length > 0)
+  groups.sort((a, b) => {
+    if (sort.siswa === 'nama') return byNama(a, b) || byKelas(a, b)
+    if (sort.siswa === 'poin') return poinOf(b) - poinOf(a) || byKelas(a, b) || byNama(a, b)
+    if (sort.siswa === 'jumlah') return b.items.length - a.items.length || byKelas(a, b) || byNama(a, b)
+    return byKelas(a, b) || byNama(a, b)
   })
+  const direction = sort.tanggal === 'baru' ? -1 : 1
 
   return groups.map((group, index) => {
     const totalPoin = Number(totals[group.row.siswa_id] ?? 0)
     const sanksi = getSanksiForPoin(totalPoin, sanksiList)
     const items = group.items
-      .sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.createdAt.localeCompare(b.createdAt))
+      .sort((a, b) => direction * (a.tanggal.localeCompare(b.tanggal) || a.createdAt.localeCompare(b.createdAt)))
       .map(({ createdAt: _createdAt, ...item }) => item)
     return {
       no: index + 1,
@@ -213,7 +247,7 @@ export async function getDisciplineViolationReport(
     loadSanksiList(db),
   ])
 
-  const students = groupDisciplineViolations(rowsResult.results || [], totals, sanksiList)
+  const students = groupDisciplineViolations(rowsResult.results || [], totals, sanksiList, params.sort)
   return {
     scopeLabel,
     periodLabel,

@@ -56,9 +56,12 @@ describe('laporan data pelanggaran siswa', () => {
   afterEach(() => sqlite.close())
 
   it('memvalidasi parameter cetak', () => {
-    expect(parseDisciplineExportParams(new URLSearchParams())).toEqual({ scope: { kind: 'all' }, period: { kind: 'aktif' } })
-    expect(parseDisciplineExportParams(new URLSearchParams('scope=tingkat&tingkat=10&periode=semua')))
-      .toEqual({ scope: { kind: 'tingkat', tingkat: '10' }, period: { kind: 'semua' } })
+    expect(parseDisciplineExportParams(new URLSearchParams()))
+      .toEqual({ scope: { kind: 'all' }, period: { kind: 'aktif' }, sort: { siswa: 'kelas', tanggal: 'lama' } })
+    expect(parseDisciplineExportParams(new URLSearchParams('scope=tingkat&tingkat=10&periode=semua&urut=poin&urutTanggal=baru')))
+      .toEqual({ scope: { kind: 'tingkat', tingkat: '10' }, period: { kind: 'semua' }, sort: { siswa: 'poin', tanggal: 'baru' } })
+    expect(parseDisciplineExportParams(new URLSearchParams('urut=acak'))).toHaveProperty('error')
+    expect(parseDisciplineExportParams(new URLSearchParams('urutTanggal=x'))).toHaveProperty('error')
     expect(parseDisciplineExportParams(new URLSearchParams('scope=kelas'))).toHaveProperty('error')
     expect(parseDisciplineExportParams(new URLSearchParams('scope=x'))).toHaveProperty('error')
     expect(parseDisciplineExportParams(new URLSearchParams('periode=rentang&dari=2026-09-10&sampai=2026-09-01'))).toHaveProperty('error')
@@ -99,6 +102,18 @@ describe('laporan data pelanggaran siswa', () => {
 
     const rentang = await getDisciplineViolationReport(db, parseDisciplineExportParams(new URLSearchParams('periode=rentang&dari=2026-08-02&sampai=2026-09-30')) as any)
     expect(rentang.students.map(s => [s.nama, s.items.length])).toEqual([['Budi', 1], ['Ani <Putri>', 1]])
+  })
+
+  it('mengurutkan siswa dan tanggal sesuai pilihan', async () => {
+    const get = async (query: string) => getDisciplineViolationReport(db, parseDisciplineExportParams(new URLSearchParams(`periode=semua&${query}`)) as any)
+    expect((await get('urut=nama')).students.map(s => s.nama)).toEqual(['Ani <Putri>', 'Budi', 'Cici'])
+    // Poin seumur hidup: Ani 210, Cici 15, Budi 0 (pending tidak dihitung).
+    expect((await get('urut=poin')).students.map(s => s.nama)).toEqual(['Ani <Putri>', 'Cici', 'Budi'])
+    // Jumlah pelanggaran: Ani 3, Budi 1 & Cici 1 (seri → urut kelas).
+    expect((await get('urut=jumlah')).students.map(s => s.nama)).toEqual(['Ani <Putri>', 'Budi', 'Cici'])
+    const baru = await get('urut=nama&urutTanggal=baru')
+    expect(baru.students[0].items.map(i => i.tanggal)).toEqual(['2026-08-02', '2026-08-01', '2026-03-01'])
+    expect(baru.students.map(s => s.no)).toEqual([1, 2, 3])
   })
 
   it('membangun Excel dengan sel identitas digabung dan PDF dengan rowspan', async () => {

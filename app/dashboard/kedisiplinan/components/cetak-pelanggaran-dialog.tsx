@@ -14,6 +14,8 @@ export type KelasOption = { id: string; tingkat: string | number; nomor_kelas: s
 type Scope = 'all' | 'tingkat' | 'kelas'
 type Periode = 'aktif' | 'semua' | 'rentang'
 type Format = 'pdf' | 'xlsx'
+type UrutSiswa = 'kelas' | 'nama' | 'poin' | 'jumlah'
+type UrutTanggal = 'lama' | 'baru'
 
 const collator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' })
 
@@ -45,6 +47,8 @@ export function CetakPelanggaranDialog({
   const [periode, setPeriode] = useState<Periode>(hasActiveYear ? 'aktif' : 'semua')
   const [dari, setDari] = useState('')
   const [sampai, setSampai] = useState('')
+  const [urut, setUrut] = useState<UrutSiswa>('kelas')
+  const [urutTanggal, setUrutTanggal] = useState<UrutTanggal>('lama')
   const [format, setFormat] = useState<Format>('pdf')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -64,7 +68,7 @@ export function CetakPelanggaranDialog({
     setLoading(true)
     setError(null)
     try {
-      const params = new URLSearchParams({ scope, periode })
+      const params = new URLSearchParams({ scope, periode, urut, urutTanggal })
       if (scope === 'tingkat') params.set('tingkat', tingkat)
       if (scope === 'kelas') params.set('kelasId', kelasId)
       if (periode === 'rentang') { params.set('dari', dari); params.set('sampai', sampai) }
@@ -154,6 +158,31 @@ export function CetakPelanggaranDialog({
                 <Input type="date" value={sampai} min={dari || undefined} onChange={e => setSampai(e.target.value)} className="h-9 text-sm" aria-label="Sampai tanggal" />
               </div>
             )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Urutkan Siswa</Label>
+              <Select value={urut} onValueChange={value => setUrut(value as UrutSiswa)}>
+                <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="kelas" className="text-sm">Kelas, lalu nama</SelectItem>
+                  <SelectItem value="nama" className="text-sm">Nama (A–Z)</SelectItem>
+                  <SelectItem value="poin" className="text-sm">Poin terbanyak</SelectItem>
+                  <SelectItem value="jumlah" className="text-sm">Pelanggaran terbanyak</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Urutan Tanggal</Label>
+              <Select value={urutTanggal} onValueChange={value => setUrutTanggal(value as UrutTanggal)}>
+                <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="lama" className="text-sm">Terlama dulu</SelectItem>
+                  <SelectItem value="baru" className="text-sm">Terbaru dulu</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           <div className="space-y-1.5">
