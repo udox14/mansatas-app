@@ -185,11 +185,11 @@ export const APP_MODULES: ModuleItem[] = [
     href: '/dashboard/akademik/nilai',
     domain: 'kbm',
     summary: 'Rekap nilai rapor semester 1 sampai 6 per kelas serta import nilai RDM dari Excel.',
-    description: 'Pengelola akademik dapat mengimpor, mereset, dan meninjau seluruh nilai rapor per kelas dan semester. Guru mata pelajaran dapat membaca nilai siswa pada kelas dan mata pelajaran yang diampu; khusus Kelas 10 (Semester 1–2), guru IPA/IPS peminatan dapat melihat nilai IPA/IPS Terpadu (termasuk kunci alias IPAT/IPST) dan guru mapel Tingkat Lanjut (TL) dapat melihat nilai mapel induknya. Tabel rekap mendukung gulir horizontal responsif di perangkat mobile dengan kolom nama siswa tetap menempel di kiri.',
+    description: 'Pengelola akademik dapat mengimpor, mereset, dan meninjau seluruh nilai rapor per kelas dan semester. Guru mata pelajaran dapat membaca nilai siswa pada kelas dan mata pelajaran yang diampu; khusus Kelas 10 (Semester 1–2), guru IPA/IPS peminatan dapat melihat nilai IPA/IPS Terpadu (termasuk kunci alias IPAT/IPST) dan guru mapel Tingkat Lanjut (TL) dapat melihat nilai mapel induknya. Tabel rekap mendukung gulir horizontal responsif di perangkat mobile dengan kolom nama siswa tetap menempel di kiri. Tombol Export Excel mengunduh nilai dengan batasan akses yang sama (guru hanya kelas & mapel yang diampu).',
     roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru'],
-    keyFeatures: ['Tabel rekap per kelas & semester dengan penanda KKM dan gulir horizontal mobile', 'Pemetaan otomatis nilai Kelas 10 (IPA/IPS Terpadu & mapel induk TL) untuk guru pengampu', 'Normalisasi kunci IPAT/IPST ke nama mapel kanonis saat pembacaan', 'Import massal Excel/RDM dengan verifikasi NISN dan reset per semester oleh pengelola'],
+    keyFeatures: ['Tabel rekap per kelas & semester dengan penanda KKM dan gulir horizontal mobile', 'Pemetaan otomatis nilai Kelas 10 (IPA/IPS Terpadu & mapel induk TL) untuk guru pengampu', 'Normalisasi kunci IPAT/IPST ke nama mapel kanonis saat pembacaan', 'Import massal Excel/RDM dengan verifikasi NISN dan reset per semester oleh pengelola', 'Export nilai ke Excel sesuai batas akses user: pilih semester (boleh beberapa), semua siswa/kelas tertentu/siswa tertentu, semua mapel atau satu mapel, urut nama A–Z atau nilai tertinggi/terendah'],
     inputs: ['File Excel/RDM nilai per semester', 'Filter kelas, semester, dan batas KKM'],
-    outputs: ['Rekap nilai per kelas & semester', 'Notifikasi ketersediaan nilai ke orang tua'],
+    outputs: ['Rekap nilai per kelas & semester', 'File Excel rekap nilai (lembar per semester + Ringkasan, sel di bawah KKM ditandai)', 'Notifikasi ketersediaan nilai ke orang tua'],
   },
 
   {

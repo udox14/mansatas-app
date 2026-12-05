@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Loader2, FileSpreadsheet, AlertTriangle, Users } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Loader2, FileSpreadsheet, AlertTriangle, Users, Download } from 'lucide-react'
 import { getRekapNilaiTabel, type RekapSiswaRow } from '../actions'
 import { SEMESTER_MAP, SEMESTER_KEYS } from '../constants'
+import { ExportNilaiDialog } from './export-nilai-dialog'
 
 const DEFAULT_KKM = 77
 
@@ -26,6 +28,7 @@ export function RekapTabel() {
   const [semester, setSemester] = useState('nilai_smt1')
   const [kelasId, setKelasId] = useState<string>('')
   const [kkm, setKkm] = useState<number>(DEFAULT_KKM)
+  const [exportOpen, setExportOpen] = useState(false)
 
   useEffect(() => {
     getRekapNilaiTabel()
@@ -124,7 +127,30 @@ export function RekapTabel() {
           <span className="inline-block w-3 h-3 rounded-sm bg-rose-100 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800" />
           Nilai di bawah KKM ({kkm})
         </div>
+
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-9 gap-1.5 text-xs"
+          disabled={siswa.length === 0}
+          onClick={() => setExportOpen(true)}
+        >
+          <Download className="h-3.5 w-3.5" /> Export Excel
+        </Button>
       </div>
+
+      {exportOpen && (
+        <ExportNilaiDialog
+          siswa={siswa}
+          kelasOptions={kelasGroups.map((k) => ({ id: k.id, label: k.label, count: k.siswa.length }))}
+          mapelOrder={mapelOrder}
+          defaultKelasId={selectedKelasId}
+          defaultSemester={semester}
+          defaultKkm={kkm}
+          scopedToTeachingAssignments={scopedToTeachingAssignments}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
 
       {/* Tabel */}
       {!activeKelas || activeKelas.siswa.length === 0 ? (
