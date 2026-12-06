@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { reviewKomiteAction, setKomiteReviewerSettingAction, setKomiteActivityReportAction, deleteKomiteAction, deleteKomiteDraftAction, getKomiteDashboardData, mapHistoricalKomiteSpb } from './actions'
+import { reviewKomiteAction, setKomiteReviewerSettingAction, setKomiteActivityReportAction, deleteKomiteAction, deleteKomiteDraftAction, getKomiteDashboardData, mapHistoricalKomiteSpb, updateApprovedKomiteSpbAction } from './actions'
 
 const state = vi.hoisted(() => ({ db: null as unknown as D1Database, roles: ['ketua_komite'],
   userId: 'chair', requirePrincipal: false, race: false, failWrite: false,
@@ -59,9 +59,16 @@ beforeEach(() => {
     CREATE TABLE komite_pengajuan_versions (id TEXT,pengajuan_id TEXT,version_number INTEGER);
     CREATE TABLE komite_pengajuan_files (id TEXT,version_id TEXT,r2_key TEXT,original_filename TEXT,size_bytes INTEGER,created_at TEXT);
     CREATE TABLE user_feature_overrides (user_id TEXT,feature_id TEXT,action TEXT);`)
-  sqlite.exec(`CREATE TABLE siswa(tahun_masuk INTEGER); INSERT INTO siswa VALUES(2025);
-    CREATE TABLE fin_cashflow_entries(id TEXT PRIMARY KEY,is_void INTEGER,direction TEXT,amount INTEGER,transaction_date TEXT,proof_number TEXT,description TEXT,method TEXT);
+  sqlite.exec(`CREATE TABLE siswa(id TEXT PRIMARY KEY,nama_lengkap TEXT,kelas_id TEXT,kelas_id_sebelum_keluar TEXT,status TEXT,tahun_masuk INTEGER);
+    INSERT INTO siswa VALUES('s-2025','Siswa 2025',NULL,NULL,'aktif',2025);
+    CREATE TABLE kelas(id TEXT PRIMARY KEY,tingkat TEXT,nomor_kelas TEXT,kelompok TEXT);
+    CREATE TABLE fin_transaksi(id TEXT PRIMARY KEY,siswa_id TEXT,kategori TEXT,jumlah_total INTEGER,metode_bayar TEXT,nomor_kuitansi TEXT,bukti_transfer_url TEXT,input_oleh TEXT,is_void INTEGER DEFAULT 0,void_alasan TEXT,created_at TEXT);
+    CREATE TABLE fin_transaksi_detail(id TEXT PRIMARY KEY,transaksi_id TEXT,ref_type TEXT,ref_id TEXT,jumlah INTEGER);
+    CREATE TABLE fin_dspt(id TEXT PRIMARY KEY,siswa_id TEXT,total_dibayar INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
+    CREATE TABLE fin_spp_saldo_awal(id TEXT PRIMARY KEY,siswa_id TEXT,total_dibayar INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
+    CREATE TABLE fin_cashflow_entries(id TEXT PRIMARY KEY,is_void INTEGER DEFAULT 0,direction TEXT,category_id TEXT DEFAULT 'expense-komite-spb',amount INTEGER,transaction_date TEXT,proof_url TEXT,proof_number TEXT,counterparty TEXT DEFAULT '',description TEXT,method TEXT,created_by TEXT DEFAULT 'chair',updated_by TEXT,void_reason TEXT,created_at TEXT DEFAULT (datetime('now')),updated_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE fin_cashflow_categories(id TEXT PRIMARY KEY,direction TEXT,name TEXT,sort_order INTEGER,is_system INTEGER);
+    CREATE TABLE fin_cashflow_audit(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL,action TEXT NOT NULL,before_json TEXT,after_json TEXT,actor_id TEXT NOT NULL,reason TEXT,created_at TEXT DEFAULT (datetime('now')));
     ALTER TABLE komite_pengajuan ADD COLUMN realisasi_status TEXT DEFAULT 'belum';
     ALTER TABLE komite_pengajuan ADD COLUMN realisasi_tanggal TEXT;
     ALTER TABLE komite_pengajuan ADD COLUMN realisasi_metode TEXT;`)
@@ -306,5 +313,140 @@ describe('Komite approval workflow server actions', () => {
       expect(proposal()).toMatchObject({ status: 'menunggu_ketua', nominal: 200000, final_approval_stage: null })
       expect(sqlite.prepare('SELECT jumlah FROM komite_pengajuan_rincian').get()?.jumlah).toBe(200000)
     }
+  })
+
+  it('allows treasurer to edit approved SPB fund source, RAPBM position, identity, and details before disbursement', async () => {
+    state.roles = ['bendahara_komite']; state.userId = 'chair'
+    sqlite.exec(`
+      INSERT INTO fin_rapbm_years(year) VALUES(2026);
+      INSERT INTO fin_rapbm_versions(id,year,version,title,institution,sheet,income_totals_json,expense_totals_json,notes_json,original_filename,r2_key,source_sha256,created_by_name,komite_cohort)
+      VALUES('rapbm',2026,1,'RAPBM','MAN','Sheet','{}','{}','[]','RAPBM.xlsx','source','hash','Bendahara',2026);
+      INSERT INTO fin_rapbm_groups(id,version_id,section,sort_order,label,account,source_ref)
+      VALUES('pos-a','rapbm','expense',1,'Kegiatan A','521111','A1'),('pos-b','rapbm','expense',2,'Kegiatan B','521112','A2');
+      UPDATE fin_rapbm_versions SET status='published' WHERE id='rapbm';
+      INSERT INTO fin_komite_rapbm_versions(version_id,cohort,activated_by,enabled) VALUES('rapbm',2026,'chair',1);
+      INSERT INTO fin_komite_budget_positions(group_id,amount) VALUES('pos-a',200000),('pos-b',200000);
+      UPDATE fin_komite_allocations SET state='released' WHERE pengajuan_id='p1';
+      INSERT INTO fin_komite_allocations(id,pengajuan_id,source,group_id,amount,state,actor_id)
+      VALUES('locked-old','p1','2026','pos-a',100000,'locked','chair');
+      UPDATE komite_pengajuan SET status='disetujui',realisasi_status='belum' WHERE id='p1';
+    `)
+
+    const data = new FormData()
+    data.set('id', 'p1')
+    data.set('nomor_spb', 'SPB / 009 / KOMITE / XII / 2026')
+    data.set('penerima_pembayaran', 'Toko Revisi')
+    data.set('tahun_anggaran', '2026/2027')
+    data.set('detail_uraian', 'Belanja ATK Koreksi')
+    data.set('detail_penerima_penyedia', 'Toko Revisi')
+    data.set('detail_jumlah', '150000')
+    data.set('fund_allocations', JSON.stringify([{ source: '2026', groupId: 'pos-b', amount: 150000 }]))
+    data.set('reason', 'Salah pilih pos RAPBM dan penerima saat ACC awal')
+
+    const res = await updateApprovedKomiteSpbAction(data)
+    expect(res).toMatchObject({ success: 'Data SPB dan sumber dana berhasil diperbarui.' })
+    expect(proposal()).toMatchObject({
+      nomor_spb: 'SPB / 009 / KOMITE / XII / 2026',
+      penerima_pembayaran: 'Toko Revisi',
+      nominal: 150000,
+    })
+    expect(sqlite.prepare("SELECT uraian,penerima_penyedia,jumlah FROM komite_pengajuan_rincian WHERE pengajuan_id='p1'").all()).toEqual([
+      { uraian: 'Belanja ATK Koreksi', penerima_penyedia: 'Toko Revisi', jumlah: 150000 },
+    ])
+    expect(sqlite.prepare("SELECT source,group_id,amount,state FROM fin_komite_allocations WHERE pengajuan_id='p1' AND state<>'released'").all()).toEqual([
+      { source: '2026', group_id: 'pos-b', amount: 150000, state: 'locked' },
+    ])
+    // Old pos-a budget released back to 200000, new pos-b locked 150000 leaving 50000
+    expect(sqlite.prepare("SELECT available FROM fin_komite_budget_balances WHERE group_id='pos-a'").get()).toEqual({ available: 200000 })
+    expect(sqlite.prepare("SELECT available FROM fin_komite_budget_balances WHERE group_id='pos-b'").get()).toEqual({ available: 50000 })
+    expect(state.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'edit_approved_spb', entityId: 'p1' }))
+  })
+
+  it('syncs realized cashflow entry and cash parts when treasurer edits an already-disbursed SPB, and rolls back on cash shortage', async () => {
+    state.roles = ['bendahara_komite']; state.userId = 'chair'
+    sqlite.exec(`
+      INSERT INTO siswa VALUES('s-2026','Siswa 2026',NULL,NULL,'aktif',2026);
+      INSERT INTO fin_cashflow_categories(id,direction,name,sort_order,is_system) VALUES('income-other','income','Pemasukan',1,1);
+      INSERT INTO fin_cashflow_entries(id,is_void,direction,category_id,amount,transaction_date,counterparty,description,method,created_by,komite_pre_migration)
+      VALUES('inc-gen',0,'income','income-other',300000,'2026-01-01','Donatur','Kas Umum','tunai','chair',0);
+      INSERT INTO fin_komite_allocations(id,cashflow_id,source,amount,state,actor_id)
+      VALUES('alloc-inc-gen','inc-gen','general',300000,'realized','chair');
+      INSERT INTO fin_cashflow_entries(id,is_void,direction,category_id,amount,transaction_date,counterparty,description,method,created_by,komite_pre_migration)
+      VALUES('inc-2025',0,'income','income-other',150000,'2026-01-01','Donatur','Kas 2025','tunai','chair',0);
+      INSERT INTO fin_komite_allocations(id,cashflow_id,source,amount,state,actor_id)
+      VALUES('alloc-inc-2025','inc-2025','2025',150000,'realized','chair');
+
+      UPDATE fin_komite_allocations SET state='locked' WHERE id='a1';
+      UPDATE komite_pengajuan SET status='disetujui',realisasi_status='sudah',realisasi_tanggal='2026-02-01',realisasi_metode='Tunai' WHERE id='p1';
+      UPDATE fin_komite_allocations SET state='realized' WHERE id='a1';
+      INSERT INTO fin_cashflow_entries(id,is_void,direction,category_id,amount,transaction_date,counterparty,description,method,created_by,komite_pengajuan_id,komite_pre_migration)
+      VALUES('cash-p1',0,'expense','expense-komite-spb',100000,'2026-02-01','Penyedia','001/SPB · Kegiatan','tunai','chair','p1',0);
+      INSERT INTO fin_komite_spb_cash_parts(cashflow_id,source,amount) VALUES('cash-p1','2025',100000);
+    `)
+
+    // Move realized SPB from Angkatan 2025 (100k) to Kas Umum (120k) — Kas Umum has 300k so succeeds
+    const valid = new FormData()
+    valid.set('id', 'p1')
+    valid.set('nomor_spb', '001-REV/SPB')
+    valid.set('penerima_pembayaran', 'Penyedia Baru')
+    valid.set('tahun_anggaran', '2026/2027')
+    valid.set('detail_uraian', 'Kebutuhan Revisi')
+    valid.set('detail_penerima_penyedia', 'Penyedia Baru')
+    valid.set('detail_jumlah', '120000')
+    valid.set('fund_allocations', JSON.stringify([{ source: 'general', amount: 120000 }]))
+    valid.set('reason', 'Koreksi sumber dana ke Kas Umum')
+
+    expect(await updateApprovedKomiteSpbAction(valid)).toMatchObject({ success: 'Data SPB dan sumber dana berhasil diperbarui.' })
+    expect(sqlite.prepare("SELECT amount,counterparty,description,komite_revision FROM fin_cashflow_entries WHERE id='cash-p1'").get()).toEqual({
+      amount: 120000,
+      counterparty: 'Penyedia Baru',
+      description: '001-REV/SPB · Kegiatan',
+      komite_revision: 1,
+    })
+    expect(sqlite.prepare("SELECT source,amount FROM fin_komite_spb_cash_parts WHERE cashflow_id='cash-p1'").all()).toEqual([
+      { source: 'general', amount: 120000 },
+    ])
+    expect(sqlite.prepare("SELECT action,reason FROM fin_cashflow_audit WHERE entry_id='cash-p1'").get()).toEqual({
+      action: 'update',
+      reason: 'Koreksi sumber dana ke Kas Umum',
+    })
+
+    // Try moving to Angkatan 2025 with amount 200k (> 150k balance) -> must fail and roll back cleanly
+    const shortage = new FormData()
+    shortage.set('id', 'p1')
+    shortage.set('nomor_spb', '001-FAIL/SPB')
+    shortage.set('penerima_pembayaran', 'Penyedia Gagal')
+    shortage.set('tahun_anggaran', '2026/2027')
+    shortage.set('detail_uraian', 'Kebutuhan Gagal')
+    shortage.set('detail_penerima_penyedia', 'Penyedia Gagal')
+    shortage.set('detail_jumlah', '200000')
+    shortage.set('fund_allocations', JSON.stringify([{ source: '2025', amount: 200000 }]))
+    shortage.set('reason', 'Coba pindah ke saldo kurang')
+
+    const failed = await updateApprovedKomiteSpbAction(shortage)
+    expect(failed.error).toContain('Angkatan 2025 kurang')
+    expect(proposal()).toMatchObject({ nomor_spb: '001-REV/SPB', nominal: 120000 })
+    expect(sqlite.prepare("SELECT source,amount FROM fin_komite_spb_cash_parts WHERE cashflow_id='cash-p1'").all()).toEqual([
+      { source: 'general', amount: 120000 },
+    ])
+  })
+
+  it('rejects editing approved SPB for non-treasurer roles or cancelled SPB', async () => {
+    sqlite.exec("UPDATE fin_komite_allocations SET state='locked'; UPDATE komite_pengajuan SET status='disetujui'")
+    const makeForm = () => {
+      const fd = new FormData()
+      fd.set('id', 'p1'); fd.set('nomor_spb', '001/SPB'); fd.set('penerima_pembayaran', 'Penyedia')
+      fd.set('detail_uraian', 'Kebutuhan'); fd.set('detail_penerima_penyedia', 'Penyedia'); fd.set('detail_jumlah', '100000')
+      fd.set('fund_allocations', JSON.stringify([{ source: '2025', amount: 100000 }]))
+      fd.set('reason', 'Koreksi')
+      return fd
+    }
+
+    state.roles = ['anggota_komite']
+    expect(await updateApprovedKomiteSpbAction(makeForm())).toHaveProperty('error')
+
+    state.roles = ['bendahara_komite']
+    sqlite.exec("UPDATE komite_pengajuan SET komite_cancelled_at=datetime('now'),komite_cancel_reason='Batal' WHERE id='p1'")
+    expect(await updateApprovedKomiteSpbAction(makeForm())).toHaveProperty('error')
   })
 })

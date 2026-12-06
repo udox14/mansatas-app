@@ -46,10 +46,26 @@ export function BudgetPositionSelect({ id, positions, value, onValueChange }: {
   </Select>
 }
 
-export function FundAllocationFields({ years, positions, amount, historical = false }: {
-  years: number[]; positions: BudgetPosition[]; amount: number; historical?: boolean
+type InitialAllocation = {
+  source: string
+  groupId?: string | null
+  group_id?: string | null
+  amount: number
+}
+
+function buildInitialRows(initialAllocations?: InitialAllocation[]) {
+  if (!initialAllocations?.length) return [{ source: '', groupId: '', amount: '' }]
+  return initialAllocations.map(row => ({
+    source: String(row.source || ''),
+    groupId: String(row.groupId ?? row.group_id ?? ''),
+    amount: row.amount ? String(row.amount) : '',
+  }))
+}
+
+export function FundAllocationFields({ years, positions, amount, historical = false, initialAllocations }: {
+  years: number[]; positions: BudgetPosition[]; amount: number; historical?: boolean; initialAllocations?: InitialAllocation[]
 }) {
-  const [rows, setRows] = useState([{ source: '', groupId: '', amount: '' }])
+  const [rows, setRows] = useState(() => buildInitialRows(initialAllocations))
   const effective = rows.map(row => ({ ...row, amount: rows.length === 1 ? amount : Number(row.amount || 0) }))
   const allocatedSum = effective.reduce((sum, row) => sum + (Number.isFinite(row.amount) ? row.amount : 0), 0)
   const diff = amount - allocatedSum

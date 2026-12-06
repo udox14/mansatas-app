@@ -742,6 +742,190 @@ export async function changeKomiteSpbAction(formData: FormData) {
   revalidateKomiteFunds()
   return {success:'Perubahan SPB tersimpan.'}
 }
+
+export async function updateApprovedKomiteSpbAction(formData: FormData) {
+  const { db, user, roles } = await requireContext()
+  if (!roles.some(role => role === 'bendahara_komite' || role === 'super_admin')) {
+    return { error: 'Anda tidak berwenang mengubah data SPB.' }
+  }
+
+  const id = cleanText(formData.get('id'), 80)
+  const reason = cleanMultiline(formData.get('reason'), 300)
+  if (!id) return { error: 'Pengajuan tidak ditemukan.' }
+  if (reason.length < 3) return { error: 'Alasan perubahan wajib diisi minimal 3 karakter.' }
+
+  const row = await db.prepare(`
+    SELECT id, judul, uraian, nominal, status, nomor_spb, penerima_pembayaran, tahun_anggaran,
+      realisasi_status, komite_pre_migration, komite_cancelled_at, updated_at
+    FROM komite_pengajuan
+    WHERE id = ?
+  `).bind(id).first<any>()
+  if (!row || row.status !== 'disetujui') return { error: 'Hanya pengajuan yang sudah disetujui yang dapat diubah di sini.' }
+  if (row.komite_cancelled_at) return { error: 'SPB yang sudah dibatalkan tidak dapat diubah.' }
+
+  const nomorSpb = cleanText(formData.get('nomor_spb'), 100)
+  const penerima = cleanText(formData.get('penerima_pembayaran'), 180)
+  const tahunAnggaran = cleanText(formData.get('tahun_anggaran'), 30) || defaultTahunAnggaran()
+  if (!nomorSpb || !penerima) return { error: 'Nomor SPB dan penerima pembayaran wajib diisi.' }
+
+  const parsedDetails = parseRincian(formData, { uraian: row.uraian, penerima, nominal: Number(row.nominal || 0) })
+  if ('error' in parsedDetails) return { error: parsedDetails.error }
+  const detailRows = parsedDetails.rows
+  const nominal = parsedDetails.total
+
+  let allocations: FundAllocation[]
+  try {
+    allocations = parseFundAllocations(JSON.parse(String(formData.get('fund_allocations') || 'null')), nominal)
+    await validateKomiteFundSources(db, allocations)
+  } catch (error) {
+    return { error: error instanceof SyntaxError ? 'Alokasi sumber dana tidak valid.' : (error as Error).message }
+  }
+
+  const duplicate = await db.prepare('SELECT id FROM komite_pengajuan WHERE nomor_spb = ? COLLATE NOCASE AND id <> ? LIMIT 1')
+    .bind(nomorSpb, id).first()
+  if (duplicate) return { error: 'Nomor SPB sudah digunakan pengajuan lain.' }
+
+  const isRealized = row.realisasi_status === 'sudah'
+  const isHistorical = Number(row.komite_pre_migration) === 1
+  const targetState = isRealized ? 'realized' : 'locked'
+
+  const [oldAllocRes, oldRincianRes, activeCash] = await Promise.all([
+    db.prepare(`SELECT source, group_id, amount, state FROM fin_komite_allocations WHERE pengajuan_id = ? AND state = ?`)
+      .bind(id, targetState).all<{ source: string; group_id: string | null; amount: number; state: string }>(),
+    db.prepare(`SELECT urutan, uraian, penerima_penyedia, jumlah FROM komite_pengajuan_rincian WHERE pengajuan_id = ? ORDER BY urutan`)
+      .bind(id).all<{ urutan: number; uraian: string; penerima_penyedia: string; jumlah: number }>(),
+    isRealized
+      ? db.prepare(`SELECT id, amount, counterparty, description, komite_revision, komite_pre_migration
+          FROM fin_cashflow_entries WHERE komite_pengajuan_id = ? AND is_void = 0 LIMIT 1`)
+          .bind(id).first<{ id: string; amount: number; counterparty: string; description: string; komite_revision: number; komite_pre_migration: number }>()
+      : Promise.resolve(null),
+  ])
+
+  const oldAllocations = oldAllocRes.results || []
+  const oldRincian = oldRincianRes.results || []
+  if (isHistorical && !oldAllocations.length) {
+    return { error: 'Petakan sumber dana SPB lama terlebih dahulu sebelum mengubah data SPB.' }
+  }
+  if (isRealized && !activeCash) {
+    return { error: 'Transaksi pencairan aktif di Arus Kas tidak ditemukan.' }
+  }
+
+  let oldCashParts: Array<{ source: string; amount: number }> = []
+  let affectedSources: string[] = []
+  let cashChanges: Array<{ source: string; amount: number }> = []
+  let nextCashDescription = `${nomorSpb} · ${row.judul}`
+
+  if (activeCash) {
+    oldCashParts = (await db.prepare('SELECT source, amount FROM fin_komite_spb_cash_parts WHERE cashflow_id = ?')
+      .bind(activeCash.id).all<{ source: string; amount: number }>()).results || []
+    const delta = new Map<string, number>()
+    for (const part of oldCashParts) {
+      delta.set(part.source, (delta.get(part.source) ?? 0) + Number(part.amount || 0))
+    }
+    for (const part of allocations) {
+      delta.set(part.source, (delta.get(part.source) ?? 0) - part.amount)
+    }
+    affectedSources = [...delta].filter(([, amount]) => amount < 0).map(([source]) => source)
+    cashChanges = [
+      ...oldCashParts.map(part => ({ source: part.source, amount: Number(part.amount || 0) })),
+      ...allocations.map(part => ({ source: part.source, amount: -part.amount })),
+    ]
+    const oldAutoDescription = `${row.nomor_spb || ''} · ${row.judul}`
+    if (Number(activeCash.komite_pre_migration) === 1 && activeCash.description && activeCash.description !== oldAutoDescription) {
+      nextCashDescription = activeCash.description
+    }
+  }
+
+  const beforeSnapshot = {
+    nomor_spb: row.nomor_spb,
+    penerima_pembayaran: row.penerima_pembayaran,
+    tahun_anggaran: row.tahun_anggaran,
+    nominal: Number(row.nominal || 0),
+    rincian: oldRincian,
+    allocations: oldAllocations.map(part => ({ source: part.source, groupId: part.group_id, amount: Number(part.amount || 0) })),
+  }
+  const afterSnapshot = {
+    nomor_spb: nomorSpb,
+    penerima_pembayaran: penerima,
+    tahun_anggaran: tahunAnggaran,
+    nominal,
+    rincian: detailRows.map(item => ({ urutan: item.urutan, uraian: item.uraian, penerima_penyedia: item.penerima_penyedia, jumlah: item.jumlah })),
+    allocations,
+  }
+
+  try {
+    await db.batch([
+      db.prepare(`UPDATE komite_pengajuan
+        SET nomor_spb = ?, penerima_pembayaran = ?, nominal = ?, tahun_anggaran = ?,
+            updated_at = strftime('%Y-%m-%d %H:%M:%f','now')
+        WHERE id = ? AND status = 'disetujui' AND komite_cancelled_at IS NULL
+          AND realisasi_status = ? AND COALESCE(updated_at, '') = ?`)
+        .bind(nomorSpb, penerima, nominal, tahunAnggaran, id, row.realisasi_status, String(row.updated_at || '')),
+      checkKomiteWrite(db),
+      ...detailStatements(db, id, detailRows),
+      db.prepare(`UPDATE fin_komite_allocations SET state = 'released' WHERE pengajuan_id = ? AND state = ?`)
+        .bind(id, targetState),
+      ...allocations.map(part => db.prepare(`INSERT INTO fin_komite_allocations
+        (id, pengajuan_id, source, group_id, amount, state, actor_id, historical, mapping_note)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(crypto.randomUUID(), id, part.source, part.groupId, part.amount, targetState, user.id, isHistorical ? 1 : 0, reason)),
+      ...(activeCash ? [
+        db.prepare(`UPDATE fin_cashflow_entries
+          SET amount = ?, counterparty = ?, description = ?, updated_by = ?,
+              komite_revision = komite_revision + 1, updated_at = strftime('%Y-%m-%d %H:%M:%f','now')
+          WHERE id = ? AND is_void = 0 AND komite_pengajuan_id = ? AND komite_revision = ?`)
+          .bind(nominal, penerima, nextCashDescription, user.id, activeCash.id, id, activeCash.komite_revision),
+        checkKomiteWrite(db),
+        db.prepare('DELETE FROM fin_komite_spb_cash_parts WHERE cashflow_id = ?').bind(activeCash.id),
+        db.prepare(`INSERT INTO fin_komite_spb_cash_parts (cashflow_id, source, amount)
+          SELECT ?, source, SUM(amount) FROM fin_komite_allocations WHERE pengajuan_id = ? AND state = 'realized' GROUP BY source`)
+          .bind(activeCash.id, id),
+        ...(affectedSources.length ? [checkKomiteCash(db, affectedSources)] : []),
+        db.prepare(`INSERT INTO fin_cashflow_audit (id, entry_id, action, before_json, after_json, actor_id, reason)
+          VALUES (?, ?, 'update', ?, ?, ?, ?)`)
+          .bind(
+            crypto.randomUUID(),
+            activeCash.id,
+            JSON.stringify({
+              amount: activeCash.amount,
+              counterparty: activeCash.counterparty,
+              description: activeCash.description,
+              parts: oldCashParts,
+            }),
+            JSON.stringify({
+              amount: nominal,
+              counterparty: penerima,
+              description: nextCashDescription,
+              parts: allocations,
+            }),
+            user.id,
+            reason,
+          ),
+      ] : []),
+    ])
+  } catch (error: any) {
+    if (error?.message?.includes('UNIQUE')) {
+      return { error: 'Nomor SPB sudah digunakan pengajuan lain.' }
+    }
+    return { error: await komiteCashError(db, error, cashChanges) }
+  }
+
+  await logActivity({
+    db,
+    module: 'komite_pengajuan',
+    action: 'edit_approved_spb',
+    severity: 'warning',
+    summary: `Mengubah data/sumber dana SPB ${nomorSpb}: ${reason}`,
+    entityType: 'komite_pengajuan',
+    entityId: id,
+    entityLabel: row.judul,
+    before: beforeSnapshot,
+    after: afterSnapshot,
+    metadata: { realisasiStatus: row.realisasi_status, cashflowId: activeCash?.id ?? null, reason },
+  })
+  revalidateKomiteFunds()
+  return { success: 'Data SPB dan sumber dana berhasil diperbarui.' }
+}
 export async function mapHistoricalKomiteSpb(formData: FormData) {
   const {db,user,roles} = await requireContext()
   if (!roles.some(role=>role==='bendahara_komite' || role==='super_admin')) return {error:'Anda tidak berwenang memetakan SPB.'}

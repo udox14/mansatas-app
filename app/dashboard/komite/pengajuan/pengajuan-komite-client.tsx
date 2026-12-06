@@ -22,7 +22,7 @@ import {
   deleteKomiteAction, deleteKomiteDraftAction, reviewKomiteAction,
   setNamedKomiteSubmitterAction, submitKomiteAction,
   setKomiteReviewerSettingAction, setKomiteActivityReportAction,
-  changeKomiteSpbAction, mapHistoricalKomiteSpb, recordKomiteRealization,
+  changeKomiteSpbAction, mapHistoricalKomiteSpb, recordKomiteRealization, updateApprovedKomiteSpbAction,
 } from './actions'
 import { FundAllocationFields, FundSourceSelect } from '@/components/dashboard/komite-fund-fields'
 import { komiteFundLabel, type BudgetPosition } from '@/lib/komite-funds'
@@ -1015,46 +1015,86 @@ function SpbFunds({ item, options, historicalCash, pending, onRun }: {
 }) {
   const [operation, setOperation] = useState('')
   const [fundError, setFundError] = useState('')
+  const [editRows, setEditRows] = useState<RincianRow[]>(() => rowsFromItem(item))
   if (item.komite_cancelled_at) return <p className="text-sm text-slate-600 dark:text-slate-300">SPB dibatalkan: {item.komite_cancel_reason}</p>
   const needsMapping = !item.fundAllocations?.length
+  const isHistoricalSpb = Number(item.komite_pre_migration) === 1
+  const ownAllocatedByGroup = new Map<string, number>()
+  for (const row of item.fundAllocations || []) {
+    if (row.group_id) {
+      ownAllocatedByGroup.set(row.group_id, (ownAllocatedByGroup.get(row.group_id) ?? 0) + Number(row.amount || 0))
+    }
+  }
+  const editPositions = (isHistoricalSpb ? options.historicalPositions : options.positions).map(position => ({
+    ...position,
+    available: position.available + (ownAllocatedByGroup.get(position.group_id) ?? 0),
+  }))
   const choices: Array<[string, string, 'default' | 'outline' | 'destructive']> = item.status === 'menunggu_ketua'
     ? [['return', 'Kembalikan ke Bendahara', 'outline']]
     : needsMapping
       ? [['map', 'Petakan sumber dana lama', 'default']]
       : item.realisasi_status === 'sudah'
-        ? [['reverse', 'Koreksi / Batalkan Pencairan', 'outline']]
+        ? [
+            ['edit', 'Ubah Data & Sumber Dana', 'outline'],
+            ['reverse', 'Koreksi / Batalkan Pencairan', 'outline'],
+          ]
         : [
             ['pay', 'Catat Pencairan SPB', 'default'],
+            ['edit', 'Ubah Data & Sumber Dana', 'outline'],
             ['cancel', 'Batalkan SPB', 'destructive'],
           ]
+  const editTotal = detailTotal(editRows)
   return <>
     <div className="flex flex-wrap gap-2">
       {choices.map(([value, label, variant]) => (
-        <Button key={value} type="button" size="sm" variant={variant} onClick={() => { setFundError(''); setOperation(value) }}>
+        <Button
+          key={value}
+          type="button"
+          size="sm"
+          variant={variant}
+          onClick={() => {
+            setFundError('')
+            if (value === 'edit') setEditRows(rowsFromItem(item))
+            setOperation(value)
+          }}
+        >
+          {value === 'edit' && <Pencil className="mr-1.5 h-3.5 w-3.5" />}
           {label}
         </Button>
       ))}
     </div>
     <Dialog open={Boolean(operation)} onOpenChange={open => !open && setOperation('')}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className={`max-h-[92dvh] overflow-y-auto ${operation === 'edit' ? 'sm:max-w-3xl' : 'sm:max-w-2xl'}`}>
         <DialogHeader>
           <DialogTitle>{choices.find(([value]) => value === operation)?.[1]}</DialogTitle>
           <DialogDescription>
-            {item.nomor_spb ? `${item.nomor_spb} · ` : ''}{item.judul} ({money(Number(item.nominal || 0))})
+            {item.nomor_spb ? `${item.nomor_spb} · ` : ''}{item.judul} ({money(operation === 'edit' ? editTotal : Number(item.nominal || 0))})
           </DialogDescription>
         </DialogHeader>
-        <form className="space-y-3" onSubmit={event => {
-          event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          if (form.get('cash_id') === 'none') form.delete('cash_id')
-          setFundError('')
-          onRun(async () => {
-            const result = await (operation === 'pay' ? recordKomiteRealization(form) : operation === 'map' ? mapHistoricalKomiteSpb(form) : changeKomiteSpbAction(form))
-            if (result.success) setOperation('')
-            else if (result.error) setFundError(result.error)
-            return result
-          })
-        }}>
+        <form
+          key={`${item.id}:${operation}:${item.updated_at || ''}`}
+          className="space-y-3"
+          onSubmit={event => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            if (form.get('cash_id') === 'none') form.delete('cash_id')
+            setFundError('')
+            onRun(async () => {
+              const result = await (
+                operation === 'pay'
+                  ? recordKomiteRealization(form)
+                  : operation === 'map'
+                    ? mapHistoricalKomiteSpb(form)
+                    : operation === 'edit'
+                      ? updateApprovedKomiteSpbAction(form)
+                      : changeKomiteSpbAction(form)
+              )
+              if (result.success) setOperation('')
+              else if (result.error) setFundError(result.error)
+              return result
+            })
+          }}
+        >
           <input type="hidden" name="id" value={item.id} />
           <input type="hidden" name="operation" value={operation} />
           {operation === 'pay' ? (
@@ -1072,6 +1112,50 @@ function SpbFunds({ item, options, historicalCash, pending, onRun }: {
               <div className="space-y-1.5">
                 <Label htmlFor="spb-proof">Bukti pembayaran (Foto / PDF)</Label>
                 <Input id="spb-proof" name="proof" required type="file" accept="image/*,application/pdf" />
+              </div>
+            </div>
+          ) : operation === 'edit' ? (
+            <div className="space-y-4">
+              {item.realisasi_status === 'sudah' && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  SPB ini sudah dicairkan. Perubahan sumber dana, nominal, nomor SPB, atau penerima akan otomatis menyinkronkan transaksi Arus Kas terkait dan dicatat di log audit.
+                </p>
+              )}
+              <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Identitas Surat Perintah Bayar (SPB)</legend>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit_nomor_spb" className="text-xs">Nomor SPB</Label>
+                    <Input id="edit_nomor_spb" name="nomor_spb" defaultValue={item.nomor_spb || ''} maxLength={100} autoCorrect="off" spellCheck={false} required />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit_penerima_pembayaran" className="text-xs">Penerima pembayaran utama</Label>
+                    <Input id="edit_penerima_pembayaran" name="penerima_pembayaran" defaultValue={item.penerima_pembayaran || ''} maxLength={180} required />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit_tahun_anggaran" className="text-xs">Tahun Anggaran</Label>
+                    <Input id="edit_tahun_anggaran" name="tahun_anggaran" defaultValue={item.tahun_anggaran || defaultTahunAnggaran()} maxLength={30} required />
+                  </div>
+                </div>
+              </fieldset>
+              <FundAllocationFields
+                historical={isHistoricalSpb}
+                years={options.years}
+                positions={editPositions}
+                amount={editTotal}
+                initialAllocations={item.fundAllocations}
+              />
+              <DetailRowsEditor rows={editRows} setRows={setEditRows} />
+              <div className="space-y-1.5">
+                <Label htmlFor="spb-edit-reason">Alasan perubahan</Label>
+                <Input
+                  id="spb-edit-reason"
+                  name="reason"
+                  placeholder="Contoh: Koreksi sumber dana dari Angkatan 2025 ke 2026"
+                  required
+                  minLength={3}
+                  maxLength={300}
+                />
               </div>
             </div>
           ) : (
@@ -1112,7 +1196,7 @@ function SpbFunds({ item, options, historicalCash, pending, onRun }: {
           {fundError && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">{fundError}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" disabled={pending} onClick={() => setOperation('')}>Batal</Button>
-            <Button disabled={pending} type="submit" variant={operation === 'cancel' ? 'destructive' : 'default'}>
+            <Button disabled={pending || (operation === 'edit' && editTotal <= 0)} type="submit" variant={operation === 'cancel' ? 'destructive' : 'default'}>
               {pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Simpan
             </Button>
           </div>
