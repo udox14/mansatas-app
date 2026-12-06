@@ -31,7 +31,8 @@ import { attendanceStatusCode } from '@/lib/attendance-status'
 import { liveAttendanceSummary } from '@/lib/attendance-live-summary'
 
 const HARI = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']
-const MAX_RANGE_DAYS = 31
+/** Satu semester penuh (mis. 1 Juli–31 Desember = 184 hari). */
+const MAX_RANGE_DAYS = 184
 
 type RekapScope = {
   isAdmin: boolean
@@ -127,7 +128,7 @@ function validateRange(tglMulai: string, tglSelesai: string) {
   const start = new Date(tglMulai + 'T00:00:00')
   const end = new Date(tglSelesai + 'T00:00:00')
   const days = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1
-  if (days > MAX_RANGE_DAYS) return `Rentang maksimal ${MAX_RANGE_DAYS} hari.`
+  if (days > MAX_RANGE_DAYS) return 'Rentang maksimal 6 bulan (1 semester).'
   return null
 }
 

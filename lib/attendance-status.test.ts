@@ -53,8 +53,11 @@ describe('deriveDailyTeacherStatus', () => {
       .toContain('Jam pelajaran perlu dilengkapi')
   })
 
-  it('izin resmi tetap hadir walaupun seluruh input guru izin; sakit tetap sakit', () => {
-    expect(resolveStudentPermissionDailyStatus(['IZIN', 'IZIN'])).toBe('HADIR')
+  it('perizinan siswa menentukan status harian: sakit mengalahkan izin', () => {
+    expect(resolveStudentPermissionDailyStatus([])).toBeUndefined()
+    expect(resolveStudentPermissionDailyStatus(['IZIN', 'IZIN'])).toBe('IZIN')
+    expect(resolveStudentPermissionDailyStatus(['IZIN', 'SAKIT'])).toBe('SAKIT')
+    expect(normalizeDailyTeacherBlockStatus('ALFA', true, 'IZIN')).toBe('IZIN')
     expect(normalizeDailyTeacherBlockStatus('IZIN', true)).toBe('HADIR')
     expect(normalizeDailyTeacherBlockStatus('IZIN')).toBe('IZIN')
     expect(normalizeDailyTeacherBlockStatus('SAKIT', true, 'SAKIT')).toBe('SAKIT')
@@ -102,16 +105,16 @@ describe('resolveFinalAttendanceStatus', () => {
     })
   })
 
-  it('menetapkan status sakit dari Perizinan Siswa jika mencakup sehari penuh', () => {
-    expect(resolveFinalAttendanceStatus({ teacherStatus: 'BELUM_ADA_DATA', fullDayStudentPermissionStatus: 'SAKIT' })).toEqual({
+  it('menetapkan status sakit dari Perizinan Siswa', () => {
+    expect(resolveFinalAttendanceStatus({ teacherStatus: 'BELUM_ADA_DATA', studentPermissionStatus: 'SAKIT' })).toEqual({
       status: 'SAKIT',
       source: 'perizinan_siswa',
     })
   })
 
-  it('menghitung izin resmi sehari penuh sebagai hadir', () => {
-    expect(resolveFinalAttendanceStatus({ teacherStatus: 'BELUM_ADA_DATA', fullDayStudentPermissionStatus: 'IZIN' })).toEqual({
-      status: 'HADIR',
+  it('menetapkan izin dari Perizinan Siswa sebagai Izin, mengalahkan catatan guru', () => {
+    expect(resolveFinalAttendanceStatus({ teacherStatus: 'ALFA', studentPermissionStatus: 'IZIN' })).toEqual({
+      status: 'IZIN',
       source: 'perizinan_siswa',
     })
   })

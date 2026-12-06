@@ -587,7 +587,7 @@ describe('daily attendance from real source rows', () => {
     setTime('2026-10-02T05:00:00Z')
     expect(await snapshot()).toMatchObject({ status_akhir: 'ALFA', sumber_status: 'guru' })
   })
-  it.each([['Kegiatan','HADIR'],['SAKIT (DI UKS)','SAKIT']])('full-day permission %s becomes %s and retains session detail', async (reason, expected) => {
+  it.each([['Kegiatan','IZIN'],['SAKIT (DI UKS)','SAKIT']])('full-day permission %s becomes %s and retains session detail', async (reason, expected) => {
     raw('ALFA')
     sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,NULL,NULL,?,?)').run('s',date,reason,'teacher','2026-10-02T04:00:00Z')
     setTime('2026-10-02T05:00:00Z')
@@ -629,12 +629,25 @@ describe('daily attendance from real source rows', () => {
     vi.setSystemTime(new Date('2026-10-02T05:00:00Z'))
     expect((await snapshot())?.is_daily_final).toBe(true)
   })
-  it('treats an overlapping exit permission as present for the daily aggregate', async () => {
+  it('treats an overlapping exit permission as Izin for the daily aggregate', async () => {
     raw('ALFA')
     sqlite.prepare('INSERT INTO izin_keluar_komplek VALUES (?,?,?,?,?)')
       .run('s','Keperluan resmi', `${date}T07:00:00+07:00`,`${date}T08:00:00+07:00`,'teacher')
     setTime('2026-10-02T05:00:00Z')
-    expect(await snapshot()).toMatchObject({ status_akhir: 'HADIR', pending_blok: 1 })
+    expect(await snapshot()).toMatchObject({ status_akhir: 'IZIN', sumber_status: 'perizinan_siswa', pending_blok: 1 })
+  })
+  it('partial student permission overrides teacher Alfa on other blocks', async () => {
+    raw('ALFA'); raw('ALFA','language')
+    sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,NULL,?,?,?)').run('s',date,'SAKIT (PULANG)','[5]','teacher','2026-10-02T04:00:00Z')
+    setTime('2026-10-02T05:00:00Z')
+    expect(await snapshot()).toMatchObject({ status_akhir: 'SAKIT', sumber_status: 'perizinan_siswa' })
+  })
+  it('partial school-activity permission stays Hadir on that block', async () => {
+    raw('HADIR'); raw('IZIN','language')
+    sqlite.exec("INSERT INTO alasan_izin_kelas VALUES ('Lomba',1)")
+    sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,NULL,?,?,?)').run('s',date,'Lomba','[5]','teacher','2026-10-02T04:00:00Z')
+    setTime('2026-10-02T05:00:00Z')
+    expect(await snapshot()).toMatchObject({ status_akhir: 'HADIR', sumber_status: 'guru' })
   })
 })
 

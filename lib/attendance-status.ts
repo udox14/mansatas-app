@@ -84,10 +84,15 @@ export function normalizeDailyTeacherBlockStatus(
   return fromStudentPermission ? studentPermissionStatus : status
 }
 
+/**
+ * Status harian dari catatan modul Perizinan Siswa (blok yang sudah dikecualikan
+ * dari izin kepentingan sekolah). Sakit mengalahkan Izin; tanpa catatan = undefined.
+ */
 export function resolveStudentPermissionDailyStatus(
-  _teacherStatuses: SubmittedBlockStatus[],
-): SubmittedBlockStatus {
-  return 'HADIR'
+  permissionStatuses: StudentPermissionStatus[],
+): StudentPermissionStatus | undefined {
+  if (permissionStatuses.length === 0) return undefined
+  return permissionStatuses.includes('SAKIT') ? 'SAKIT' : 'IZIN'
 }
 
 export function studentPermissionStatusFromReason(
@@ -149,7 +154,8 @@ export function resolveFinalAttendanceStatus(input: {
   teacherStatus: FinalAttendanceStatus
   waliStatus?: SubmittedBlockStatus | null
   fullDaySchoolPermission?: boolean
-  fullDayStudentPermissionStatus?: StudentPermissionStatus
+  /** Status dari modul Perizinan Siswa pada hari itu; mengalahkan catatan guru mapel. */
+  studentPermissionStatus?: StudentPermissionStatus
 }): { status: FinalAttendanceStatus; source: FinalAttendanceSource } {
   if (input.fullDaySchoolPermission) return { status: 'HADIR', source: 'perizinan_sekolah' }
   if (input.waliStatus) {
@@ -160,8 +166,8 @@ export function resolveFinalAttendanceStatus(input: {
         : 'koreksi_wali_kelas',
     }
   }
-  if (input.fullDayStudentPermissionStatus) {
-    return { status: input.fullDayStudentPermissionStatus === 'SAKIT' ? 'SAKIT' : 'HADIR', source: 'perizinan_siswa' }
+  if (input.studentPermissionStatus) {
+    return { status: input.studentPermissionStatus, source: 'perizinan_siswa' }
   }
   if (input.teacherStatus === 'BELUM_ADA_INPUT') return { status: input.teacherStatus, source: 'belum_ada_input' }
   if (input.teacherStatus === 'BELUM_ADA_DATA') return { status: input.teacherStatus, source: 'belum_ada_data' }

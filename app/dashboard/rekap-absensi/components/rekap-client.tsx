@@ -44,7 +44,7 @@ type FilterOpt = {
 
 type Mode = 'hari' | 'rentang'
 type TabValue = 'kelas' | 'siswa' | 'tidak-hadir' | 'jam' | 'cetak'
-type AbsencePeriod = 'hari' | 'minggu' | 'bulan' | 'rentang'
+type AbsencePeriod = 'hari' | 'minggu' | 'bulan' | 'semester' | 'rentang'
 type AbsenceStatus = 'SEMUA' | 'SAKIT' | 'IZIN' | 'ALFA'
 type PrintPaper = 'A4' | 'F4'
 type PrintOrientation = 'portrait' | 'landscape'
@@ -228,6 +228,52 @@ function weekRange(anchor: string) {
   return { start: toISO(start), end: toISO(new Date(start.getTime() + 6 * 86400000)) }
 }
 
+/** Kunci semester `TAHUN-ganjil|genap`, TAHUN = tahun awal tahun ajaran. */
+function currentSemesterKey() {
+  const year = currentYear()
+  return currentMonth() >= 7 ? `${year}-ganjil` : `${year - 1}-genap`
+}
+
+function semesterKeyRange(key: string) {
+  const [year, sem] = key.split('-')
+  return semesterRange(Number(year), sem === 'genap' ? 'genap' : 'ganjil')
+}
+
+/** Semester berjalan dan tiga semester sebelumnya. */
+function semesterKeyOptions() {
+  const [startYear, startSem] = currentSemesterKey().split('-')
+  let year = Number(startYear)
+  let sem: 'ganjil' | 'genap' = startSem === 'genap' ? 'genap' : 'ganjil'
+  const options: Array<{ value: string; label: string }> = []
+  for (let i = 0; i < 4; i++) {
+    const key = `${year}-${sem}`
+    options.push({ value: key, label: semesterKeyRange(key).label })
+    if (sem === 'genap') sem = 'ganjil'
+    else { sem = 'genap'; year -= 1 }
+  }
+  return options
+}
+
+function SemesterSelect({ value, onChange, label = 'Semester', placeholder }: {
+  value: string
+  onChange: (key: string) => void
+  label?: string
+  placeholder?: string
+}) {
+  const options = useMemo(() => semesterKeyOptions(), [])
+  return (
+    <div>
+      <Label className="text-xs text-slate-500">{label}</Label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger className="mt-1 h-9 w-[230px] text-sm"><SelectValue placeholder={placeholder} /></SelectTrigger>
+        <SelectContent>
+          {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 function StatusBadge({ status }: { status: string }) {
   const s = statusStyle(status)
   return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${s.cls}`}>{s.label}</span>
@@ -354,6 +400,7 @@ function TabTidakHadir({ filterOptions, initialTingkat }: { filterOptions: Filte
   const [kelasId, setKelasId] = useState('all')
   const [tanggal, setTanggal] = useState(today())
   const [bulan, setBulan] = useState(today().slice(0, 7))
+  const [semesterKey, setSemesterKey] = useState(currentSemesterKey())
   const [tglMulai, setTglMulai] = useState(monthStart())
   const [tglSelesai, setTglSelesai] = useState(today())
   const [result, setResult] = useState<any>(null)
@@ -370,8 +417,9 @@ function TabTidakHadir({ filterOptions, initialTingkat }: { filterOptions: Filte
       const [year, month] = bulan.split('-').map(Number)
       return monthRange(year, month)
     }
+    if (period === 'semester') return semesterKeyRange(semesterKey)
     return { start: tglMulai, end: tglSelesai }
-  }, [bulan, period, tanggal, tglMulai, tglSelesai])
+  }, [bulan, period, semesterKey, tanggal, tglMulai, tglSelesai])
 
   const load = async () => {
     setLoading(true)
@@ -429,6 +477,7 @@ function TabTidakHadir({ filterOptions, initialTingkat }: { filterOptions: Filte
                   <SelectItem value="hari">Per Hari</SelectItem>
                   <SelectItem value="minggu">Per Minggu</SelectItem>
                   <SelectItem value="bulan">Per Bulan</SelectItem>
+                  <SelectItem value="semester">Per Semester</SelectItem>
                   <SelectItem value="rentang">Rentang Tanggal</SelectItem>
                 </SelectContent>
               </Select>
@@ -456,6 +505,9 @@ function TabTidakHadir({ filterOptions, initialTingkat }: { filterOptions: Filte
             {period === 'bulan' && (
               <div><Label className="text-xs text-slate-500">Bulan</Label><Input type="month" value={bulan} onChange={event => { setBulan(event.target.value); setResult(null) }} className="mt-1 h-9 w-[155px] text-sm" /></div>
             )}
+            {period === 'semester' && (
+              <SemesterSelect value={semesterKey} onChange={key => { setSemesterKey(key); setResult(null) }} />
+            )}
             {period === 'rentang' && (
               <>
                 <div><Label className="text-xs text-slate-500">Dari</Label><Input type="date" value={tglMulai} onChange={event => { setTglMulai(event.target.value); setResult(null) }} className="mt-1 h-9 w-[155px] text-sm" /></div>
@@ -468,7 +520,7 @@ function TabTidakHadir({ filterOptions, initialTingkat }: { filterOptions: Filte
           </div>
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          Menampilkan Sakit, Izin, dan Alfa pada {fmtTgl(activeRange.start)}{activeRange.start !== activeRange.end ? ` s/d ${fmtTgl(activeRange.end)}` : ''}. Rentang maksimal 31 hari.
+          Menampilkan Sakit, Izin, dan Alfa pada {fmtTgl(activeRange.start)}{activeRange.start !== activeRange.end ? ` s/d ${fmtTgl(activeRange.end)}` : ''}. Rentang maksimal 6 bulan (1 semester).
         </p>
       </div>
 
@@ -616,7 +668,7 @@ function TabKelas({ filterOptions, initialTingkat, onOpenKelas }: {
           </Button>
         </div>
         <p className="text-xs text-slate-500">
-          {mode === 'hari' ? view === 'saat-ini' ? 'Data sementara untuk pembagian MBG. Jika jam berjalan belum diabsen, memakai jam sebelumnya yang sudah diinput. Klik Tampilkan untuk memperbarui.' : `Monitoring kelas pada ${fmtTglFull(tanggal)}.` : 'Rentang tanggal maksimal 31 hari, ditampilkan sebagai ringkasan per kelas.'}
+          {mode === 'hari' ? view === 'saat-ini' ? 'Data sementara untuk pembagian MBG. Jika jam berjalan belum diabsen, memakai jam sebelumnya yang sudah diinput. Klik Tampilkan untuk memperbarui.' : `Monitoring kelas pada ${fmtTglFull(tanggal)}.` : 'Rentang tanggal maksimal 6 bulan (1 semester), ditampilkan sebagai ringkasan per kelas.'}
         </p>
       </div>
 
@@ -1031,6 +1083,9 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
   const [mode, setMode] = useState<Mode>('hari')
   const [absencePeriod, setAbsencePeriod] = useState<AbsencePeriod>('hari')
   const [absenceMonth, setAbsenceMonth] = useState(today().slice(0, 7))
+  const [absenceSemester, setAbsenceSemester] = useState(currentSemesterKey())
+  // Isi cepat Dari/Sampai dengan satu semester (Per Kelas rentang & Per Siswa).
+  const [rangeSemester, setRangeSemester] = useState('')
   const [collectiveStatusCodes, setCollectiveStatusCodes] = useState<PrintStatusCode[]>(DEFAULT_PRINT_STATUS_CODES)
   const [studentStatusCodes, setStudentStatusCodes] = useState<PrintStatusCode[]>(DEFAULT_STUDENT_PRINT_STATUS_CODES)
   const printStatusCodes = printKind === 'siswa' ? studentStatusCodes : collectiveStatusCodes
@@ -1096,7 +1151,7 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
     || (printKind === 'catatan-guru' && catatanMode === 'kelas')
   const perTingkat = supportsTingkat && cakupan === 'tingkat'
   const targetKelasId = perTingkat ? undefined : kelasId
-  const configKey = JSON.stringify([selectedChoice, cakupan, catatanMode, mode, absencePeriod, absenceMonth, printStatusCodes, tingkat, kelasId, tanggal, tglMulai, tglSelesai, bulan, tahun, tahunAjaranStart, semester, siswaId, paper, resolvedOrientation])
+  const configKey = JSON.stringify([selectedChoice, cakupan, catatanMode, mode, absencePeriod, absenceMonth, absenceSemester, printStatusCodes, tingkat, kelasId, tanggal, tglMulai, tglSelesai, bulan, tahun, tahunAjaranStart, semester, siswaId, paper, resolvedOrientation])
   useEffect(() => {
     setPreviewHtml(null)
     setError(null)
@@ -1112,8 +1167,9 @@ function TabCetak({ filterOptions, initialTingkat }: { filterOptions: FilterOpt;
       const [year, month] = absenceMonth.split('-').map(Number)
       return monthRange(year, month)
     }
+    if (absencePeriod === 'semester') return semesterKeyRange(absenceSemester)
     return { start: tglMulai, end: tglSelesai }
-  }, [absenceMonth, absencePeriod, tanggal, tglMulai, tglSelesai])
+  }, [absenceMonth, absencePeriod, absenceSemester, tanggal, tglMulai, tglSelesai])
   const printableStatusOptions = printKind === 'tidak-hadir' || printKind === 'catatan-guru'
     ? PRINT_STATUS_OPTIONS.filter(option => ['S', 'I', 'A'].includes(option.code))
     : PRINT_STATUS_OPTIONS
@@ -1533,6 +1589,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
                     <SelectItem value="hari">Per Hari</SelectItem>
                     <SelectItem value="minggu">Per Minggu</SelectItem>
                     <SelectItem value="bulan">Per Bulan</SelectItem>
+                    <SelectItem value="semester">Per Semester</SelectItem>
                     <SelectItem value="rentang">Rentang Tanggal</SelectItem>
                   </SelectContent>
                 </Select>
@@ -1546,6 +1603,9 @@ tr { break-inside: avoid; page-break-inside: avoid; }
               {absencePeriod === 'bulan' && (
                 <div><Label className="text-xs text-slate-500">Bulan</Label><Input type="month" value={absenceMonth} onChange={e => { setAbsenceMonth(e.target.value); setPreviewHtml(null) }} className="mt-1 h-9 w-[155px] text-sm" /></div>
               )}
+              {absencePeriod === 'semester' && (
+                <SemesterSelect value={absenceSemester} onChange={key => { setAbsenceSemester(key); setPreviewHtml(null) }} />
+              )}
               {absencePeriod === 'rentang' && (
                 <>
                   <div><Label className="text-xs text-slate-500">Dari</Label><Input type="date" value={tglMulai} onChange={e => { setTglMulai(e.target.value); setPreviewHtml(null) }} className="mt-1 h-9 w-[155px] text-sm" /></div>
@@ -1557,8 +1617,17 @@ tr { break-inside: avoid; page-break-inside: avoid; }
             <div><Label className="text-xs text-slate-500">Tanggal</Label><Input type="date" value={tanggal} onChange={e => setTanggal(e.target.value)} className="mt-1 h-9 w-[155px] text-sm" /></div>
           ) : (
             <>
-              <div><Label className="text-xs text-slate-500">Dari</Label><Input type="date" value={tglMulai} onChange={e => setTglMulai(e.target.value)} className="mt-1 h-9 w-[155px] text-sm" /></div>
-              <div><Label className="text-xs text-slate-500">Sampai</Label><Input type="date" value={tglSelesai} onChange={e => setTglSelesai(e.target.value)} className="mt-1 h-9 w-[155px] text-sm" /></div>
+              <SemesterSelect
+                label="Isi 1 semester"
+                placeholder="Pilih (opsional)"
+                value={rangeSemester}
+                onChange={key => {
+                  const range = semesterKeyRange(key)
+                  setRangeSemester(key); setTglMulai(range.start); setTglSelesai(range.end)
+                }}
+              />
+              <div><Label className="text-xs text-slate-500">Dari</Label><Input type="date" value={tglMulai} onChange={e => { setTglMulai(e.target.value); setRangeSemester('') }} className="mt-1 h-9 w-[155px] text-sm" /></div>
+              <div><Label className="text-xs text-slate-500">Sampai</Label><Input type="date" value={tglSelesai} onChange={e => { setTglSelesai(e.target.value); setRangeSemester('') }} className="mt-1 h-9 w-[155px] text-sm" /></div>
             </>
           )}
           <div>
