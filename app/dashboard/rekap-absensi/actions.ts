@@ -721,8 +721,10 @@ export async function getSiswaTidakHadir(params: {
 }
 
 /**
- * Catatan mentah Sakit/Izin/Alfa yang ditulis guru saat mengisi absensi.
- * Data ini sengaja tidak mengikuti status final harian siswa.
+ * Catatan Sakit/Izin/Alfa yang ditulis guru saat mengisi absensi.
+ * Hari yang statusnya ditetapkan modul Perizinan mengikuti status harian itu
+ * (izin resmi = Hadir sehingga tidak dicantumkan; sakit = Sakit). Catatan lain
+ * tetap apa adanya dan tidak mengikuti koreksi wali kelas.
  */
 export async function getCatatanAbsenOlehGuru(params: {
   tglMulai: string
@@ -779,13 +781,39 @@ export async function getCatatanAbsenOlehGuru(params: {
     LEFT JOIN "user" assignment_user ON assignment_user.id = pm.guru_id
     WHERE pm.kelas_id IN (${classIds.map(() => '?').join(',')})
       AND ab.tanggal BETWEEN ? AND ?
-      AND ab.status IN (${statuses.map(() => '?').join(',')})
+      AND ab.status IN ('SAKIT','IZIN','ALFA')
       AND TRIM(COALESCE(ab.catatan, '')) <> ''
       ${params.siswaId ? 'AND ab.siswa_id = ?' : ''}
-  `).bind(...classIds, params.tglMulai, params.tglSelesai, ...statuses, ...(params.siswaId ? [params.siswaId] : [])).all<any>()
+  `).bind(...classIds, params.tglMulai, params.tglSelesai, ...(params.siswaId ? [params.siswaId] : [])).all<any>()
+
+  // Status harian yang ditetapkan modul Perizinan Siswa mengalahkan catatan guru:
+  // izin resmi dihitung Hadir (catatan dihapus dari daftar), sakit menjadi Sakit.
+  const studentIdsByClass = new Map<string, Set<string>>()
+  for (const row of rows.results || []) {
+    if (!studentIdsByClass.has(row.kelas_id)) studentIdsByClass.set(row.kelas_id, new Set())
+    studentIdsByClass.get(row.kelas_id)!.add(row.siswa_id)
+  }
+  const permissionDayStatus = new Map<string, string>()
+  await mapWithConcurrency(Array.from(studentIdsByClass.entries()), PRINT_CLASS_CONCURRENCY, async ([kelasId, ids]) => {
+    const classData = await getFinalAttendanceForClass(db, kelasId, params.tglMulai, params.tglSelesai, {
+      siswaIds: Array.from(ids), skipCacheWrite: true,
+    })
+    for (const days of classData?.statusByStudent.values() ?? []) {
+      for (const day of days) {
+        if (day.sumber_status === 'perizinan_siswa' || day.sumber_status === 'perizinan_sekolah') {
+          permissionDayStatus.set(`${day.siswa_id}__${day.tanggal}`, day.status_akhir)
+        }
+      }
+    }
+  })
 
   const kelasById = new Map(kelasList.map(kelas => [kelas.id, kelas.label]))
-  const data = (rows.results || []).map(row => ({
+  const data = (rows.results || []).flatMap(row => {
+    const permissionStatus = permissionDayStatus.get(`${row.siswa_id}__${row.tanggal}`)
+    if (permissionStatus === 'HADIR') return []
+    const status = (permissionStatus === 'SAKIT' ? 'SAKIT' : row.status) as CatatanAbsenStatus
+    return statuses.includes(status) ? [{ ...row, status }] : []
+  }).map(row => ({
     id: row.id,
     tanggal: row.tanggal,
     hariNama: HARI[hariNum(new Date(row.tanggal + 'T00:00:00'))],
