@@ -154,7 +154,7 @@ export function resolveFinalAttendanceStatus(input: {
   teacherStatus: FinalAttendanceStatus
   waliStatus?: SubmittedBlockStatus | null
   fullDaySchoolPermission?: boolean
-  /** Status dari modul Perizinan Siswa pada hari itu; mengalahkan catatan guru mapel. */
+  /** Status dari modul Perizinan Siswa pada hari itu; mengalahkan catatan guru mapel (IZIN → Hadir, SAKIT → Sakit). */
   studentPermissionStatus?: StudentPermissionStatus
 }): { status: FinalAttendanceStatus; source: FinalAttendanceSource } {
   if (input.fullDaySchoolPermission) return { status: 'HADIR', source: 'perizinan_sekolah' }
@@ -167,7 +167,8 @@ export function resolveFinalAttendanceStatus(input: {
     }
   }
   if (input.studentPermissionStatus) {
-    return { status: input.studentPermissionStatus, source: 'perizinan_siswa' }
+    // Izin resmi dihitung Hadir; sakit tetap Sakit.
+    return { status: input.studentPermissionStatus === 'SAKIT' ? 'SAKIT' : 'HADIR', source: 'perizinan_siswa' }
   }
   if (input.teacherStatus === 'BELUM_ADA_INPUT') return { status: input.teacherStatus, source: 'belum_ada_input' }
   if (input.teacherStatus === 'BELUM_ADA_DATA') return { status: input.teacherStatus, source: 'belum_ada_data' }

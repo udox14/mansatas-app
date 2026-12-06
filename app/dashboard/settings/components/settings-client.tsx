@@ -1445,7 +1445,7 @@ export function SettingsClient({
           </button>
         </div>
         <div className="px-5 py-4 text-sm text-slate-500">
-          Rekap harian ditetapkan setelah KBM selesai dari data yang tersedia, dengan prioritas Alfa, Sakit, Izin, lalu Hadir. Catatan dari modul Perizinan Siswa mengalahkan catatan guru mapel: izin menjadi Izin, sakit menjadi Sakit. Izin kepentingan sekolah tetap dihitung Hadir.
+          Rekap harian ditetapkan setelah KBM selesai dari data yang tersedia, dengan prioritas Alfa, Sakit, Izin, lalu Hadir. Catatan dari modul Perizinan Siswa mengalahkan catatan guru mapel: izin resmi dihitung Hadir, sakit tetap Sakit.
         </div>
       </div>
         </TabsContent>

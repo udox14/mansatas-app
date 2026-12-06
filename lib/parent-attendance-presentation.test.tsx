@@ -19,14 +19,14 @@ describe('parent attendance presentation', () => {
     expect(html).toContain('Bagaimana kehadiran harian dihitung?')
     expect(html).toContain('Jika tidak ada Alfa atau Sakit tetapi ada Izin dari guru, hasilnya Izin.')
     expect(html).toContain('Ini bukan berarti anak tidak hadir sepanjang hari.')
-    expect(html).toContain('Izin untuk kegiatan sekolah tetap dihitung Hadir')
+    expect(html).toContain('Izin resmi yang tercatat di sekolah dihitung Hadir')
     expect(html).not.toMatch(/Kalau alasan|Bolos|Penjelasan ringkas|Pengecualian/)
   })
   it.each([['ALFA','Belum hadir pada sesi ini'],['SAKIT','Sakit pada sesi ini'],['IZIN','Izin pada sesi ini'],['KBM_EXCEPTION','Sesi pelajaran dikecualikan'],['LIBUR','Hari libur']])('labels session %s without implying full-day absence', (status,label) => {
     expect(parentSessionLabel(status)).toBe(label)
   })
   it('keeps sick permissions distinct from ordinary official permission', () => {
-    expect(parentSessionLabel('IZIN',true)).toBe('Izin resmi pada sesi ini')
+    expect(parentSessionLabel('IZIN',true)).toBe('Izin resmi—dihitung Hadir')
     expect(parentSessionLabel('SAKIT',true)).toBe('Sakit pada sesi ini')
     expect(parentDailyReason(day({status_akhir:'SAKIT',sumber_status:'perizinan_siswa'}))).toContain('catatan sakit dari sekolah')
   })

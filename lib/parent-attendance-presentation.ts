@@ -7,7 +7,7 @@ export const PARENT_ATTENDANCE_HELP = {
   rules: ['Jika ada catatan Alfa, hasil hariannya Alfa.', 'Jika tidak ada Alfa tetapi ada Sakit, hasilnya Sakit.', 'Jika tidak ada Alfa atau Sakit tetapi ada Izin dari guru, hasilnya Izin.', 'Jika semua catatan menunjukkan Hadir, hasilnya Hadir.'],
   example: 'Contoh: anak hadir pada beberapa pelajaran, tetapi tercatat Alfa pada satu pelajaran. Hasil hariannya tetap Alfa. Ini bukan berarti anak tidak hadir sepanjang hari.',
   permissionTitle: 'Bagaimana dengan izin resmi?',
-  permission: 'Izin atau sakit yang tercatat resmi di sekolah menjadi hasil harian Izin atau Sakit. Izin untuk kegiatan sekolah tetap dihitung Hadir.',
+  permission: 'Izin resmi yang tercatat di sekolah dihitung Hadir dalam rekap harian. Sakit yang tercatat resmi tetap Sakit.',
   correction: 'Alasan izin dan jam pelajarannya tetap bisa dilihat. Wali kelas dapat mengajukan koreksi hasil harian Alfa untuk ditinjau oleh madrasah.',
 }
 
@@ -17,7 +17,7 @@ export const PARENT_DAILY_LABELS: Record<string, string> = {
   BELUM_ADA_INPUT: 'Belum ada catatan kehadiran', BELUM_ADA_DATA: 'Belum lengkap',
 }
 export function parentSessionLabel(status: string, official = false) {
-  if (official && status !== 'SAKIT') return 'Izin resmi pada sesi ini'
+  if (official && status !== 'SAKIT') return 'Izin resmi—dihitung Hadir'
   return ({HADIR:'Hadir pada sesi ini',SAKIT:'Sakit pada sesi ini',IZIN:'Izin pada sesi ini',ALFA:'Belum hadir pada sesi ini',
     BELUM_ADA_INPUT:'Sesi belum diinput',BELUM_ADA_DATA:'Sesi belum diinput',LIBUR:'Hari libur',KBM_EXCEPTION:'Sesi pelajaran dikecualikan'})[status] || 'Data perlu ditinjau'
 }
@@ -36,7 +36,7 @@ export function parentDailyReason(day: FinalAttendanceDetail) {
   if (day.approved_correction) return 'Hasil harian mengikuti koreksi yang disetujui madrasah.'
   if (day.sumber_status === 'koreksi_wali_kelas' || day.sumber_status === 'wali_kelas') return 'Hasil harian mengikuti koreksi wali kelas.'
   if (day.sumber_status === 'perizinan_sekolah') return 'Izin kegiatan sekolah dihitung Hadir dalam rekap harian.'
-  if (day.sumber_status === 'perizinan_siswa') return day.status_akhir === 'SAKIT' ? 'Hasil harian mengikuti catatan sakit dari sekolah.' : 'Hasil harian mengikuti catatan izin resmi dari sekolah.'
+  if (day.sumber_status === 'perizinan_siswa') return day.status_akhir === 'SAKIT' ? 'Hasil harian mengikuti catatan sakit dari sekolah.' : 'Izin resmi dihitung Hadir dalam rekap harian.'
   if (day.status_akhir === 'HADIR') return 'Semua sesi yang sudah berdata dihitung Hadir.'
   if (['ALFA','SAKIT','IZIN'].includes(day.status_akhir)) return `Ada catatan ${PARENT_DAILY_LABELS[day.status_akhir]}${day.status_akhir === 'IZIN' ? ' dari guru' : ''} pada sesi pelajaran.${day.status_akhir === 'ALFA' ? ' Ini bukan berarti anak tidak hadir sepanjang hari.' : ''}`
   return 'Data kehadiran perlu ditinjau oleh sekolah.'
@@ -155,7 +155,7 @@ export function formatParentCalendarDetail(
     summaryText =
       day.status_akhir === 'SAKIT'
         ? 'Tercatat Sakit sesuai pemberitahuan resmi ke sekolah.'
-        : 'Tercatat Izin sesuai pemberitahuan resmi ke sekolah.'
+        : 'Izin resmi ke sekolah tercatat dan dihitung Hadir.'
   } else if (day.status_akhir === 'HADIR') {
     summaryText =
       day.pending_blok > 0

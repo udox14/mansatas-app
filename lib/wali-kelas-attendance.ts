@@ -631,8 +631,8 @@ export async function getFinalAttendanceForClass(
       const fullDayStudentPermission = activeBlocks.length > 0 && activeBlocks.every(block =>
         permissionBlockIds.has(block.penugasan_id)
       )
-      // Catatan modul Perizinan Siswa menentukan status harian (Sakit > Izin) dan
-      // mengalahkan catatan guru mapel pada hari tersebut.
+      // Catatan modul Perizinan Siswa menentukan status harian dan mengalahkan catatan
+      // guru mapel pada hari tersebut: izin dihitung Hadir, sakit tetap Sakit.
       const studentPermissionStatus = resolveStudentPermissionDailyStatus(
         Array.from(permissionBlockStatusById.values()),
       )
@@ -643,7 +643,7 @@ export async function getFinalAttendanceForClass(
           return normalizeDailyTeacherBlockStatus(
             block.status as SubmittedBlockStatus,
             permissionBlockIds.has(block.penugasan_id),
-            permissionStatus ?? 'HADIR',
+            permissionStatus === 'SAKIT' ? 'SAKIT' : 'HADIR',
           )
         })
       const clock = dayBlocks.clock
@@ -684,8 +684,10 @@ export async function getFinalAttendanceForClass(
           ? `Koreksi harian menjadi ${effectiveWali.status} disetujui.`
           : `Status ditetapkan wali kelas menjadi ${effectiveWali.status}.`
       } else if (studentPermissionStatus) {
-        const label = studentPermissionStatus === 'SAKIT' ? 'Sakit' : 'Izin'
-        statusReason = `Tercatat di modul Perizinan Siswa (${fullDayStudentPermission ? 'seluruh blok KBM' : 'sebagian blok KBM'}); status harian mengikuti perizinan menjadi ${label}.`
+        const scope = fullDayStudentPermission ? 'seluruh blok KBM' : 'sebagian blok KBM'
+        statusReason = studentPermissionStatus === 'SAKIT'
+          ? `Tercatat sakit di modul Perizinan Siswa (${scope}); status harian Sakit.`
+          : `Tercatat izin di modul Perizinan Siswa (${scope}); izin resmi dihitung Hadir.`
       }
 
       const submittedBlok = blockStatuses.filter(block => block.submitted).length

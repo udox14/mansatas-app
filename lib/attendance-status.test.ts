@@ -53,7 +53,7 @@ describe('deriveDailyTeacherStatus', () => {
       .toContain('Jam pelajaran perlu dilengkapi')
   })
 
-  it('perizinan siswa menentukan status harian: sakit mengalahkan izin', () => {
+  it('perizinan siswa: sakit mengalahkan izin', () => {
     expect(resolveStudentPermissionDailyStatus([])).toBeUndefined()
     expect(resolveStudentPermissionDailyStatus(['IZIN', 'IZIN'])).toBe('IZIN')
     expect(resolveStudentPermissionDailyStatus(['IZIN', 'SAKIT'])).toBe('SAKIT')
@@ -112,9 +112,9 @@ describe('resolveFinalAttendanceStatus', () => {
     })
   })
 
-  it('menetapkan izin dari Perizinan Siswa sebagai Izin, mengalahkan catatan guru', () => {
-    expect(resolveFinalAttendanceStatus({ teacherStatus: 'ALFA', studentPermissionStatus: 'IZIN' })).toEqual({
-      status: 'IZIN',
+  it('menghitung izin dari Perizinan Siswa sebagai Hadir, mengalahkan catatan guru', () => {
+    expect(resolveFinalAttendanceStatus({ teacherStatus: 'IZIN', studentPermissionStatus: 'IZIN' })).toEqual({
+      status: 'HADIR',
       source: 'perizinan_siswa',
     })
   })

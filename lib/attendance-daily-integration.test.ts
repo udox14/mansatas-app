@@ -587,7 +587,7 @@ describe('daily attendance from real source rows', () => {
     setTime('2026-10-02T05:00:00Z')
     expect(await snapshot()).toMatchObject({ status_akhir: 'ALFA', sumber_status: 'guru' })
   })
-  it.each([['Kegiatan','IZIN'],['SAKIT (DI UKS)','SAKIT']])('full-day permission %s becomes %s and retains session detail', async (reason, expected) => {
+  it.each([['Kegiatan','HADIR'],['SAKIT (DI UKS)','SAKIT']])('full-day permission %s becomes %s and retains session detail', async (reason, expected) => {
     raw('ALFA')
     sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,NULL,NULL,?,?)').run('s',date,reason,'teacher','2026-10-02T04:00:00Z')
     setTime('2026-10-02T05:00:00Z')
@@ -595,11 +595,11 @@ describe('daily attendance from real source rows', () => {
     expect(day).toMatchObject({ status_akhir: expected, sumber_status: 'perizinan_siswa', submitted_blok: 2 })
     expect(day?.detail_guru.some(row => row.status === 'ALFA' && row.sumber === 'guru')).toBe(true)
   })
-  it('partial official permission masks Alfa on that block but does not mask Izin from another teacher', async () => {
+  it('partial official permission overrides Alfa and Izin from other teachers', async () => {
     raw('ALFA'); raw('IZIN','language')
     sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,NULL,?,?,?)').run('s',date,'Kegiatan','[1]','teacher','2026-10-02T04:00:00Z')
     setTime('2026-10-02T05:00:00Z')
-    expect(await snapshot()).toMatchObject({ status_akhir: 'IZIN' })
+    expect(await snapshot()).toMatchObject({ status_akhir: 'HADIR', sumber_status: 'perizinan_siswa' })
   })
   it('school full-day present priority survives a wali Alfa decision', async () => {
     raw('ALFA')
@@ -629,12 +629,18 @@ describe('daily attendance from real source rows', () => {
     vi.setSystemTime(new Date('2026-10-02T05:00:00Z'))
     expect((await snapshot())?.is_daily_final).toBe(true)
   })
-  it('treats an overlapping exit permission as Izin for the daily aggregate', async () => {
+  it('treats an overlapping exit permission as present for the daily aggregate', async () => {
     raw('ALFA')
     sqlite.prepare('INSERT INTO izin_keluar_komplek VALUES (?,?,?,?,?)')
       .run('s','Keperluan resmi', `${date}T07:00:00+07:00`,`${date}T08:00:00+07:00`,'teacher')
     setTime('2026-10-02T05:00:00Z')
-    expect(await snapshot()).toMatchObject({ status_akhir: 'IZIN', sumber_status: 'perizinan_siswa', pending_blok: 1 })
+    expect(await snapshot()).toMatchObject({ status_akhir: 'HADIR', sumber_status: 'perizinan_siswa', pending_blok: 1 })
+  })
+  it('partial student permission makes the day Hadir even when another teacher records Izin', async () => {
+    raw('HADIR'); raw('IZIN','language')
+    sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,NULL,?,?,?)').run('s',date,'Kegiatan','[1]','teacher','2026-10-02T04:00:00Z')
+    setTime('2026-10-02T05:00:00Z')
+    expect(await snapshot()).toMatchObject({ status_akhir: 'HADIR', sumber_status: 'perizinan_siswa' })
   })
   it('partial student permission overrides teacher Alfa on other blocks', async () => {
     raw('ALFA'); raw('ALFA','language')
