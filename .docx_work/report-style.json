@@ -1,0 +1,170 @@
+{
+  "input": "C:\\DATA\\mansatas-app\\Laporan_Bulanan_Oktober_2026_MANSATAS.docx",
+  "fonts_by_char_count": {
+    "Calibri": 175
+  },
+  "direct_run_formatting_runs": 450,
+  "direct_paragraph_formatting_paragraphs": 428,
+  "heading_like_paragraphs_not_heading_style": [
+    {
+      "para_index": 2,
+      "text": "KEMENTERIAN AGAMA REPUBLIK INDONESIA",
+      "style": "Normal"
+    },
+    {
+      "para_index": 3,
+      "text": "MAN 1 TASIKMALAYA",
+      "style": "Normal"
+    },
+    {
+      "para_index": 4,
+      "text": "LAPORAN BULANAN",
+      "style": "Normal"
+    },
+    {
+      "para_index": 5,
+      "text": "Pengembangan, Running, dan Maintaining Aplikasi",
+      "style": "Normal"
+    },
+    {
+      "para_index": 7,
+      "text": "Oktober 2026",
+      "style": "Normal"
+    },
+    {
+      "para_index": 9,
+      "text": "M. Iqbal Abdul Wakil",
+      "style": "Normal"
+    },
+    {
+      "para_index": 11,
+      "text": "LAPORAN BULANAN",
+      "style": "Normal"
+    },
+    {
+      "para_index": 12,
+      "text": "Pengembangan, Running, dan Maintaining Aplikasi",
+      "style": "Normal"
+    },
+    {
+      "para_index": 51,
+      "text": "M. Iqbal Abdul Wakil",
+      "style": "Normal"
+    },
+    {
+      "para_index": 53,
+      "text": "Informasi",
+      "style": "Normal"
+    },
+    {
+      "para_index": 54,
+      "text": "Keterangan",
+      "style": "Normal"
+    },
+    {
+      "para_index": 55,
+      "text": "Periode laporan",
+      "style": "Normal"
+    },
+    {
+      "para_index": 57,
+      "text": "Pemohon/Pelaksana",
+      "style": "Normal"
+    },
+    {
+      "para_index": 59,
+      "text": "Unit/Instansi",
+      "style": "Normal"
+    },
+    {
+      "para_index": 61,
+      "text": "Dasar laporan",
+      "style": "Normal"
+    },
+    {
+      "para_index": 63,
+      "text": "Jumlah commit",
+      "style": "Normal"
+    },
+    {
+      "para_index": 65,
+      "text": "Pagu anggaran bulanan",
+      "style": "Normal"
+    },
+    {
+      "para_index": 68,
+      "text": "Area Pekerjaan",
+      "style": "Normal"
+    },
+    {
+      "para_index": 69,
+      "text": "Ringkasan Perubahan",
+      "style": "Normal"
+    },
+    {
+      "para_index": 70,
+      "text": "Referensi Git",
+      "style": "Normal"
+    }
+  ],
+  "examples": {
+    "direct_paragraph_formatting": [
+      {
+        "para_index": 1,
+        "text": "",
+        "style": "Normal"
+      },
+      {
+        "para_index": 2,
+        "text": "KEMENTERIAN AGAMA REPUBLIK INDONESIA",
+        "style": "Normal"
+      },
+      {
+        "para_index": 3,
+        "text": "MAN 1 TASIKMALAYA",
+        "style": "Normal"
+      },
+      {
+        "para_index": 4,
+        "text": "LAPORAN BULANAN",
+        "style": "Normal"
+      },
+      {
+        "para_index": 5,
+        "text": "Pengembangan, Running, dan Maintaining Aplikasi",
+        "style": "Normal"
+      }
+    ],
+    "direct_run_formatting": [
+      {
+        "para_index": 2,
+        "run_text": "KEMENTERIAN AGAMA REPUBLIK INDONESIA",
+        "style": "Normal"
+      },
+      {
+        "para_index": 3,
+        "run_text": "MAN 1 TASIKMALAYA",
+        "style": "Normal"
+      },
+      {
+        "para_index": 4,
+        "run_text": "LAPORAN BULANAN",
+        "style": "Normal"
+      },
+      {
+        "para_index": 5,
+        "run_text": "Pengembangan, Running, dan Maintaining Aplikasi",
+        "style": "Normal"
+      },
+      {
+        "para_index": 6,
+        "run_text": "MANSATAS App",
+        "style": "Normal"
+      }
+    ]
+  },
+  "notes": [
+    "Direct formatting is not always wrong, but it often causes inconsistent output when templates change.",
+    "Heading-like paragraphs not using Heading styles can break TOC and accessibility."
+  ]
+}
