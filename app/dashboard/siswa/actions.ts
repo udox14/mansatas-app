@@ -91,8 +91,8 @@ export async function hapusSiswa(id: string) {
   const db = await getDB()
 
   // HARD DELETE permanen — untuk siswa salah input / data sampel, benar-benar dibuang
-  // dari DB. fin_* punya FK ke siswa TANPA ON DELETE CASCADE → hapus manual dulu
-  // (anak→induk), baru DELETE siswa (cascade ke akademik/tahfidz/parent/sp/absensi).
+  // dari DB. Tabel tanpa ON DELETE CASCADE → hapus manual dulu (anak→induk), baru
+  // DELETE siswa (cascade ke akademik/tahfidz/parent/sp/absensi).
   // Foto R2 ikut dibuang. Catatan: "siswa keluar" beda mekanisme (status='keluar',
   // tetap tersimpan & bisa dikembalikan).
   const siswa = await db
@@ -102,29 +102,71 @@ export async function hapusSiswa(id: string) {
   if (!siswa) return { error: 'Siswa tidak ditemukan.' }
   const pmbDspt = await db.prepare(`SELECT d.id FROM fin_dspt d LEFT JOIN pmb_pendaftar p ON p.siswa_id=d.siswa_id WHERE d.siswa_id=? AND (d.pmb_pendaftar_id IS NOT NULL OR p.id IS NOT NULL) LIMIT 1`).bind(id).first()
   if (pmbDspt) return { error: 'Siswa memiliki target DSPT terkait PMB dan tidak dapat dihapus permanen. Gunakan status siswa keluar serta koreksi/void keuangan.' }
+  const pmbLinked = await db.prepare('SELECT id FROM pmb_pendaftar WHERE siswa_id = ? LIMIT 1').bind(id).first()
+  if (pmbLinked) return { error: 'Siswa terhubung dengan data pendaftar PMB dan tidak dapat dihapus permanen. Gunakan status siswa keluar.' }
+
+  // Cek tabel anak non-cascade yang benar-benar ada di DB agar tidak gagal
+  // oleh tabel opsional atau tabel yang sudah dihapus lewat migrasi.
+  const childTableRes = await db.prepare(`
+    SELECT name
+    FROM sqlite_master
+    WHERE type = 'table'
+      AND name IN (
+        'fin_dspt_audit_log',
+        'fin_payment_submissions',
+        'fin_transaksi_detail',
+        'fin_transaksi',
+        'fin_diskon',
+        'fin_janji_bayar',
+        'fin_spp_saldo_awal',
+        'fin_dspt',
+        'attendance_parent_notice_state'
+      )
+  `).all<{ name: string }>()
+  const existingTables = new Set((childTableRes.results || []).map(row => row.name))
 
   // Bukti upload berada di R2 dan tidak ikut terhapus oleh foreign key DB.
   // Ambil URL sebelum baris pengajuan pembayaran dibersihkan.
-  const buktiPembayaran = await db.prepare(`
-    SELECT bukti_url
-    FROM fin_payment_submissions
-    WHERE siswa_id = ? AND bukti_url IS NOT NULL
-  `).bind(id).all<{ bukti_url: string }>()
+  const buktiPembayaran = existingTables.has('fin_payment_submissions')
+    ? await db.prepare(`
+        SELECT bukti_url
+        FROM fin_payment_submissions
+        WHERE siswa_id = ? AND bukti_url IS NOT NULL
+      `).bind(id).all<{ bukti_url: string }>()
+    : { results: [] as { bukti_url: string }[] }
+
+  const deleteStatements: D1PreparedStatement[] = []
+  if (existingTables.has('fin_dspt_audit_log')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_dspt_audit_log WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('fin_payment_submissions')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_payment_submissions WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('fin_transaksi_detail') && existingTables.has('fin_transaksi')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_transaksi_detail WHERE transaksi_id IN (SELECT id FROM fin_transaksi WHERE siswa_id = ?)').bind(id))
+  }
+  if (existingTables.has('fin_transaksi')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_transaksi WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('fin_diskon')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_diskon WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('fin_janji_bayar')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_janji_bayar WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('fin_spp_saldo_awal')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_spp_saldo_awal WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('fin_dspt')) {
+    deleteStatements.push(db.prepare('DELETE FROM fin_dspt WHERE siswa_id = ?').bind(id))
+  }
+  if (existingTables.has('attendance_parent_notice_state')) {
+    deleteStatements.push(db.prepare('DELETE FROM attendance_parent_notice_state WHERE siswa_id = ?').bind(id))
+  }
+  deleteStatements.push(db.prepare('DELETE FROM siswa WHERE id = ?').bind(id))
 
   try {
-    await db.batch([
-      db.prepare('DELETE FROM fin_dspt_audit_log WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_payment_submissions WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_transaksi_detail WHERE transaksi_id IN (SELECT id FROM fin_transaksi WHERE siswa_id = ?)').bind(id),
-      db.prepare('DELETE FROM fin_transaksi WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_diskon WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_janji_bayar WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_koperasi_tagihan_item WHERE tagihan_id IN (SELECT id FROM fin_koperasi_tagihan WHERE siswa_id = ?)').bind(id),
-      db.prepare('DELETE FROM fin_koperasi_tagihan WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_spp_saldo_awal WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM fin_dspt WHERE siswa_id = ?').bind(id),
-      db.prepare('DELETE FROM siswa WHERE id = ?').bind(id),
-    ])
+    await db.batch(deleteStatements)
   } catch (e: any) {
     return { error: `Gagal menghapus siswa: ${e?.message || String(e)}` }
   }
