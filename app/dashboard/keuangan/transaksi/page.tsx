@@ -26,6 +26,7 @@ interface TransaksiRow {
   is_void: number
   void_alasan: string | null
   created_at: string
+  tanggal_bayar: string
   nama_input: string | null
   rincian: string | null
   is_synthetic?: number
@@ -46,6 +47,7 @@ async function TransaksiDataFetcher({ cacheScope, initialYear }: { cacheScope: s
       SELECT
         t.id, t.nomor_kuitansi, t.siswa_id, t.kategori, t.metode_bayar,
         t.jumlah_total, t.is_void, t.void_alasan, t.created_at,
+        COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) AS tanggal_bayar,
         s.nama_lengkap, s.nisn, s.tahun_masuk,
         CASE
           WHEN k.tingkat IS NULL THEN NULL
@@ -72,6 +74,7 @@ async function TransaksiDataFetcher({ cacheScope, initialYear }: { cacheScope: s
         0 AS is_void,
         NULL AS void_alasan,
         sa.updated_at AS created_at,
+        date(sa.updated_at, '+7 hours') AS tanggal_bayar,
         s.nama_lengkap, s.nisn, s.tahun_masuk,
         CASE
           WHEN k.tingkat IS NULL THEN NULL
@@ -88,16 +91,16 @@ async function TransaksiDataFetcher({ cacheScope, initialYear }: { cacheScope: s
     )
     SELECT
       id, nomor_kuitansi, siswa_id, kategori, metode_bayar, jumlah_total,
-      is_void, void_alasan, created_at, nama_lengkap, nisn, tahun_masuk,
+      is_void, void_alasan, created_at, tanggal_bayar, nama_lengkap, nisn, tahun_masuk,
       kelas, nama_input, rincian, is_synthetic
     FROM transaksi_rows
     UNION ALL
     SELECT
       id, nomor_kuitansi, siswa_id, kategori, metode_bayar, jumlah_total,
-      is_void, void_alasan, created_at, nama_lengkap, nisn, tahun_masuk,
+      is_void, void_alasan, created_at, tanggal_bayar, nama_lengkap, nisn, tahun_masuk,
       kelas, nama_input, rincian, is_synthetic
     FROM saldo_awal_rows
-    ORDER BY created_at DESC
+    ORDER BY tanggal_bayar DESC, created_at DESC
   `).all<TransaksiRow>(),
     db.prepare('SELECT nama FROM tahun_ajaran WHERE is_active = 1 LIMIT 1').first<{ nama: string | null }>(),
     listActiveKomiteCohorts(db),

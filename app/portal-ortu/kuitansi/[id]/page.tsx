@@ -27,6 +27,7 @@ export default async function ParentReceiptPage({ params }: { params: Promise<{ 
   const [transaksi, taAktif] = await Promise.all([
     db.prepare(`
     SELECT t.id, t.nomor_kuitansi, t.kategori, t.metode_bayar, t.jumlah_total, t.created_at,
+           COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) AS tanggal_bayar,
            s.nama_lengkap, s.nisn, k.tingkat, k.nomor_kelas, k.kelompok,
            u.nama_lengkap AS nama_petugas
     FROM fin_transaksi t
@@ -82,7 +83,7 @@ export default async function ParentReceiptPage({ params }: { params: Promise<{ 
 
   const data: KuitansiData = {
     nomorKuitansi: transaksi.nomor_kuitansi || transaksi.id,
-    tanggal: transaksi.created_at,
+    tanggal: transaksi.tanggal_bayar || transaksi.created_at,
     kategori: label,
     tahunAjaran: getKuitansiTahunAjaran(taAktif?.nama, Boolean(transaksi.tingkat)),
     namaSiswa: transaksi.nama_lengkap || '-',

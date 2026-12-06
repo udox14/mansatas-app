@@ -36,6 +36,7 @@ import type { StudentFinanceScope } from '../actions'
 import { DataPagination, usePagination } from '@/components/ui/data-pagination'
 import { CohortCards } from '@/components/dashboard/cohort-cards'
 import { FinanceExportExcelDialog, type FinanceExportRow } from '../components/export-excel-dialog'
+import { OptionalPaymentDateField } from '../components/optional-payment-date-field'
 import { filterBillingRows, mergeBillingRows, type BillingRow } from './billing-list'
 
 interface DsptRow {
@@ -178,6 +179,7 @@ export function DsptClient({ initialData, initialSppData, angkatanList: initialA
   const [proofStatus, setProofStatus] = useState('semua')
   const [proofMetode, setProofMetode] = useState('semua')
   const [proofZoom, setProofZoom] = useState(1)
+  const [confirmTanggalBayar, setConfirmTanggalBayar] = useState('')
 
   // ── Dialog: Tolak Bukti Pembayaran (mengganti window.prompt) ────────────────
   const [rejectSubmission, setRejectSubmission] = useState<PaymentProofSubmission | null>(null)
@@ -455,12 +457,13 @@ export function DsptClient({ initialData, initialSppData, angkatanList: initialA
     })
   }
 
-  async function handleConfirmPayment(submissionId: string) {
+  async function handleConfirmPayment(submissionId: string, tanggalBayar?: string) {
     startTransition(async () => {
-      const res = await konfirmasiDsptPaymentSubmission(submissionId, studentScope)
+      const res = await konfirmasiDsptPaymentSubmission(submissionId, studentScope, tanggalBayar || undefined)
       setMsg(res.error ?? res.success ?? '')
       if (!res.error) {
         setProofModal(null)
+        setConfirmTanggalBayar('')
         await reloadData()
       }
     })
@@ -1080,7 +1083,7 @@ export function DsptClient({ initialData, initialSppData, angkatanList: initialA
                     </p>
                   )}
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => { setProofZoom(1); setProofModal(p) }}>
+                    <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => { setProofZoom(1); setConfirmTanggalBayar(''); setProofModal(p) }}>
                       <ImageIcon className="h-3.5 w-3.5" /> Lihat Bukti
                     </Button>
                     {p.status === 'menunggu_konfirmasi' && (
@@ -1102,7 +1105,7 @@ export function DsptClient({ initialData, initialSppData, angkatanList: initialA
       </Dialog>
 
       {/* ── Modal: Zoom Gambar Bukti Pembayaran ────────────────────────────── */}
-      <Dialog open={!!proofModal} onOpenChange={v => { if (!v) setProofModal(null) }}>
+      <Dialog open={!!proofModal} onOpenChange={v => { if (!v) { setProofModal(null); setConfirmTanggalBayar('') } }}>
         <DialogContent className="overflow-hidden rounded-xl p-0 sm:max-w-5xl">
           <DialogHeader className="border-b bg-slate-50 px-5 py-4 dark:bg-slate-800/50">
             <DialogTitle className="text-sm font-semibold">Bukti Pembayaran</DialogTitle>
@@ -1143,13 +1146,22 @@ export function DsptClient({ initialData, initialSppData, angkatanList: initialA
             )}
           </div>
           {proofModal?.status === 'menunggu_konfirmasi' && (
-            <div className="flex flex-wrap gap-2 border-t border-slate-200 p-4 dark:border-slate-800">
-              <Button size="sm" className="h-8 gap-1.5 text-xs" disabled={!proofModal || isPending} onClick={() => proofModal && handleConfirmPayment(proofModal.id)}>
-                <Check className="h-3.5 w-3.5" /> Konfirmasi
-              </Button>
-              <Button variant="outline" size="sm" className="h-8 gap-1.5 border-rose-200 text-xs text-rose-600 hover:bg-rose-50" disabled={!proofModal || isPending} onClick={() => proofModal && openRejectDialog(proofModal)}>
-                <XCircle className="h-3.5 w-3.5" /> Tolak
-              </Button>
+            <div className="space-y-3 border-t border-slate-200 p-4 dark:border-slate-800">
+              <OptionalPaymentDateField
+                key={proofModal.id}
+                id="confirm-proof-tanggal-bayar"
+                compact
+                value={confirmTanggalBayar}
+                onChange={setConfirmTanggalBayar}
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" className="h-8 gap-1.5 text-xs" disabled={!proofModal || isPending} onClick={() => proofModal && handleConfirmPayment(proofModal.id, confirmTanggalBayar)}>
+                  <Check className="h-3.5 w-3.5" /> Konfirmasi
+                </Button>
+                <Button variant="outline" size="sm" className="h-8 gap-1.5 border-rose-200 text-xs text-rose-600 hover:bg-rose-50" disabled={!proofModal || isPending} onClick={() => proofModal && openRejectDialog(proofModal)}>
+                  <XCircle className="h-3.5 w-3.5" /> Tolak
+                </Button>
+              </div>
             </div>
           )}
         </DialogContent>

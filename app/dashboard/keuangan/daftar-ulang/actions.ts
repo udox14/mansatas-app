@@ -3,6 +3,8 @@
 import { getDB } from '@/utils/db-server'
 import { revalidatePath } from 'next/cache'
 import { dateInputWIB, todayWIB } from '@/lib/time'
+import { resolvePaymentDate } from '@/lib/finance-date'
+import { logActivity } from '@/lib/activity-log'
 import { getKuitansiTahunAjaran } from '@/lib/tahun-ajaran'
 import type { KuitansiData } from '../components/kuitansi-print'
 import { invalidateFinanceCache } from '@/lib/finance-cache'
@@ -40,6 +42,7 @@ export interface DaftarUlangParams {
     nominalTarget: number
     bayarSekarang: number
     metode: 'tunai' | 'transfer'
+    tanggalBayar?: string
     diskon: number
     alasanDiskon: string
     existingDsptId: string | null
@@ -337,7 +340,9 @@ export async function getDaftarUlangKuitansi(transaksiId: string): Promise<{ err
 
   const trx = await db.prepare(`
     SELECT
-      t.id, t.nomor_kuitansi, t.metode_bayar, t.jumlah_total, t.created_at, t.is_void,
+      t.id, t.nomor_kuitansi, t.metode_bayar, t.jumlah_total, t.created_at,
+      COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) AS tanggal_bayar,
+      t.is_void,
       s.nama_lengkap, s.nisn,
       k.tingkat, k.nomor_kelas, k.kelompok,
       input_user.nama_lengkap AS nama_input
@@ -375,7 +380,7 @@ export async function getDaftarUlangKuitansi(transaksiId: string): Promise<{ err
     error: null,
     data: {
       nomorKuitansi: trx.nomor_kuitansi,
-      tanggal: dateInputWIB(trx.created_at),
+      tanggal: trx.tanggal_bayar || dateInputWIB(trx.created_at),
       kategori: 'DSPT',
       tahunAjaran,
       namaSiswa: trx.nama_lengkap,
@@ -424,6 +429,8 @@ export async function processDaftarUlang(
     const nominalTarget = Number(params.dspt.nominalTarget)
     const bayarSekarang = Number(params.dspt.bayarSekarang || 0)
     const diskon = Number(params.dspt.diskon || 0)
+    const resolvedDate = resolvePaymentDate(params.dspt.tanggalBayar)
+    if (bayarSekarang > 0 && resolvedDate.error) return { error: resolvedDate.error, kuitansiDspt: null }
     if (!Number.isSafeInteger(nominalTarget) || nominalTarget <= 0) return { error: 'Nominal target DSPT wajib berupa bilangan bulat positif.', kuitansiDspt: null }
     if (![bayarSekarang, diskon].every(value => Number.isSafeInteger(value) && value >= 0)) return { error: 'Nominal pembayaran atau diskon tidak valid.', kuitansiDspt: null }
     if (diskon > 0 && String(params.dspt.alasanDiskon || '').trim().length < 5) return { error: 'Alasan diskon minimal 5 karakter.', kuitansiDspt: null }
@@ -494,10 +501,11 @@ export async function processDaftarUlang(
       ))
     }
 
+    let transaksiDsptId: string | null = null
     if (bayarSekarang > 0 && nomorDspt) {
-      const transaksiDsptId = generateId()
+      transaksiDsptId = generateId()
       stmts.push(db.prepare(
-        'INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, jumlah_total, input_oleh, nomor_kuitansi) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, jumlah_total, input_oleh, nomor_kuitansi, tanggal_bayar) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).bind(
         transaksiDsptId,
         params.siswaId,
@@ -506,6 +514,7 @@ export async function processDaftarUlang(
         bayarSekarang,
         userId,
         nomorDspt,
+        resolvedDate.date,
       ))
       stmts.push(db.prepare(
         "INSERT INTO fin_transaksi_detail (id, transaksi_id, ref_type, ref_id, jumlah) VALUES (?, ?, 'dspt', ?, ?)"
@@ -513,9 +522,22 @@ export async function processDaftarUlang(
     }
 
     stmts.push(db.prepare(`INSERT INTO fin_dspt_audit_log (id,dspt_id,siswa_id,field_name,old_value,new_value,action,source,dibuat_oleh,reason,metadata) VALUES (?,?,?,'nominal_target',?,?,?,'kasir_daftar_ulang',?,?,?)`)
-      .bind(generateId(), dsptId, params.siswaId, oldNominal, nominalTarget, oldNominal === null ? 'create' : 'update', userId, isOverride ? overrideReason : null, JSON.stringify({ mode, packageId: selectedPackage?.id || null, bayarSekarang, diskon })))
+      .bind(generateId(), dsptId, params.siswaId, oldNominal, nominalTarget, oldNominal === null ? 'create' : 'update', userId, isOverride ? overrideReason : null, JSON.stringify({ mode, packageId: selectedPackage?.id || null, bayarSekarang, diskon, tanggalBayar: bayarSekarang > 0 ? resolvedDate.date : null })))
     if (pmb?.id) stmts.push(db.prepare(`UPDATE pmb_pendaftar SET daftar_ulang_status='SELESAI',daftar_ulang_diproses_at=datetime('now'),daftar_ulang_diproses_oleh=?,updated_at=datetime('now') WHERE id=? AND siswa_id=?`).bind(userId, pmb.id, params.siswaId))
     await db.batch(stmts)
+
+    if (transaksiDsptId && nomorDspt && resolvedDate.isBackdated) {
+      await logActivity({
+        db,
+        module: 'keuangan',
+        action: 'backdate_payment',
+        summary: `Mencatat pembayaran daftar ulang ${nomorDspt} dengan tanggal bayar ${resolvedDate.date}`,
+        entityType: 'fin_transaksi',
+        entityId: transaksiDsptId,
+        entityLabel: nomorDspt,
+        metadata: { siswaId: params.siswaId, metode: params.dspt.metode, jumlah: bayarSekarang, tanggalBayar: resolvedDate.date },
+      })
+    }
 
     revalidateDsptViews(params.siswaId)
 
@@ -525,7 +547,7 @@ export async function processDaftarUlang(
       const sisa = (dsptRow?.nominal_target ?? 0) - (dsptRow?.total_dibayar ?? 0) - (dsptRow?.total_diskon ?? 0)
       kuitansiDspt = {
         nomorKuitansi: nomorDspt,
-        tanggal,
+        tanggal: resolvedDate.date,
         kategori: 'DSPT',
         tahunAjaran: getKuitansiTahunAjaran(tahunAjaranAktif, Boolean(siswa.tingkat)),
         namaSiswa: siswa.nama_lengkap,

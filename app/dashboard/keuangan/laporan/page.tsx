@@ -40,6 +40,7 @@ type TransaksiRow = {
   jumlah_total: number
   is_void: number
   void_alasan: string | null
+  tanggal_bayar?: string | null
   created_at: string
   nama_input: string | null
   rincian: string | null
@@ -88,6 +89,7 @@ async function LaporanDataFetcher({ cacheScope,fund }: { cacheScope: string; fun
       SELECT id,proof_number AS nomor_kuitansi,student_id AS siswa_id,COALESCE(student_name,counterparty) AS nama_lengkap,
         student_nisn AS nisn,student_status AS siswa_status,angkatan AS tahun_masuk,student_class AS kelas,source AS kategori,
         method AS metode_bayar,amount AS jumlah_total,status='void' AS is_void,void_reason AS void_alasan,
+        transaction_date AS tanggal_bayar,
         CASE WHEN origin='manual' THEN transaction_date || substr(created_at,11) ELSE created_at END AS created_at,recorder_name AS nama_input,description AS rincian
       FROM ledger WHERE direction='income' ORDER BY transaction_date DESC,created_at DESC`)
       .all<TransaksiRow>(),

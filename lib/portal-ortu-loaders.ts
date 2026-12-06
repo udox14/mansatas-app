@@ -642,11 +642,12 @@ export async function loadParentKeuanganTabData(db: D1Database, siswaId: string,
     `).bind(siswaId).first<any>(),
     db.prepare(`
       SELECT t.id, t.nomor_kuitansi, t.kategori, t.metode_bayar, t.jumlah_total, t.created_at,
+             COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) AS tanggal_bayar,
              u.nama_lengkap AS nama_input
       FROM fin_transaksi t
       LEFT JOIN "user" u ON u.id = t.input_oleh
       WHERE t.siswa_id = ? AND t.is_void = 0
-      ORDER BY t.created_at DESC
+      ORDER BY COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) DESC, t.created_at DESC
       LIMIT 6
     `).bind(siswaId).all<any>(),
     db.prepare(`

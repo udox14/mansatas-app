@@ -18,11 +18,13 @@ import {
 } from '@/components/ui/table'
 import { CheckCircle2, Clock, XCircle, Plus, Printer, AlertTriangle, Ban, Calendar, Trash2 } from 'lucide-react'
 import { formatRupiah } from '@/lib/utils'
-import { formatDateWIB, nowWIBISO } from '@/lib/time'
+import { formatDateWIB, dateInputWIB, nowWIBISO, todayWIB } from '@/lib/time'
+import { MIN_PAYMENT_DATE } from '@/lib/finance-date'
 import { getKuitansiTahunAjaran } from '@/lib/tahun-ajaran'
-import { catatTransaksi, voidTransaksi, beriDiskon, batalkanDiskon, simpanJanjiBayar, setSppSaldoAwal, bayarSaldoAwalSpp } from '../../actions'
+import { catatTransaksi, voidTransaksi, updateTanggalBayarTransaksi, beriDiskon, batalkanDiskon, simpanJanjiBayar, setSppSaldoAwal, bayarSaldoAwalSpp } from '../../actions'
 import type { StudentFinanceScope } from '../../actions'
 import { KuitansiModal, type KuitansiData } from '../../components/kuitansi-print'
+import { OptionalPaymentDateField } from '../../components/optional-payment-date-field'
 
 const STATUS_MAP = {
   lunas: { label: 'Lunas', icon: CheckCircle2, cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' },
@@ -55,10 +57,11 @@ export function BukuBesarClient({
   const [diskonModal, setDiskonModal] = useState<{ type: string; targetId: string; label: string } | null>(null)
   const [batalDiskonModal, setBatalDiskonModal] = useState<any | null>(null)
   const [voidModal, setVoidModal] = useState<string | null>(null)
+  const [editDateModal, setEditDateModal] = useState<{ id: string; nomor: string; tanggal: string; alasan: string } | null>(null)
   const [janjiModal, setJanjiModal] = useState<{ type: string; targetId: string } | null>(null)
   const [kuitansiData, setKuitansiData] = useState<KuitansiData | null>(null)
   const [kuitansiOpen, setKuitansiOpen] = useState(false)
-  const [bayarForm, setBayarForm] = useState({ jumlah: '', metode: 'tunai', selectedItems: [] as string[] })
+  const [bayarForm, setBayarForm] = useState({ jumlah: '', metode: 'tunai', tanggalBayar: '', selectedItems: [] as string[] })
   const [diskonForm, setDiskonForm] = useState({ jumlah: '', alasan: 'anak_guru', keterangan: '' })
   const [voidAlasan, setVoidAlasan] = useState('')
   const [janjiForm, setJanjiForm] = useState({ tanggal: '', catatan: '' })
@@ -74,6 +77,8 @@ export function BukuBesarClient({
   })
   const [saldoAwalBayarModal, setSaldoAwalBayarModal] = useState(false)
   const [saldoAwalBayarJumlah, setSaldoAwalBayarJumlah] = useState('')
+  const [saldoAwalBayarMetode, setSaldoAwalBayarMetode] = useState<'tunai' | 'transfer'>('tunai')
+  const [saldoAwalBayarTanggal, setSaldoAwalBayarTanggal] = useState('')
 
   async function handleSaveSaldoAwal(e: React.FormEvent) {
     e.preventDefault()
@@ -88,9 +93,18 @@ export function BukuBesarClient({
     e.preventDefault()
     if (!sppSaldoAwal?.id || !saldoAwalBayarJumlah) return
     startTransition(async () => {
-      const res = await bayarSaldoAwalSpp(sppSaldoAwal.id, parseInt(saldoAwalBayarJumlah), studentScope)
+      const res = await bayarSaldoAwalSpp(sppSaldoAwal.id, parseInt(saldoAwalBayarJumlah), studentScope, {
+        metodeBayar: saldoAwalBayarMetode,
+        tanggalBayar: saldoAwalBayarTanggal || undefined,
+      })
       setMsg(res.error ?? res.success ?? '')
-      if (!res.error) { setSaldoAwalBayarModal(false); setSaldoAwalBayarJumlah(''); router.refresh() }
+      if (!res.error) {
+        setSaldoAwalBayarModal(false)
+        setSaldoAwalBayarJumlah('')
+        setSaldoAwalBayarMetode('tunai')
+        setSaldoAwalBayarTanggal('')
+        router.refresh()
+      }
     })
   }
 
@@ -106,6 +120,7 @@ export function BukuBesarClient({
     rincianBayar: KuitansiData['rincianBayar'],
     isLunas: boolean,
     namaPerugas: string = 'Bendahara Komite',
+    tanggalBayar?: string,
   ): KuitansiData {
     const sisaTunggakan: KuitansiData['sisaTunggakan'] = []
     let targetTagihan: number | undefined
@@ -123,7 +138,7 @@ export function BukuBesarClient({
 
     return {
       nomorKuitansi,
-      tanggal: nowWIBISO(),
+      tanggal: tanggalBayar || nowWIBISO(),
       kategori: kategori === 'dspt' ? 'DSPT' : 'SPP',
       tahunAjaran: tahunAjaranKuitansi,
       namaSiswa: siswa.nama_lengkap,
@@ -185,7 +200,7 @@ export function BukuBesarClient({
       : undefined
     setKuitansiData({
       nomorKuitansi: trx.nomor_kuitansi,
-      tanggal: trx.created_at,
+      tanggal: trx.tanggal_bayar || trx.created_at,
       kategori: kategoriLabel,
       tahunAjaran: tahunAjaranKuitansi,
       namaSiswa: siswa.nama_lengkap,
@@ -228,11 +243,12 @@ export function BukuBesarClient({
         siswaId: siswa.id,
         kategori: bayarModal.type,
         metodeBayar: bayarForm.metode as 'tunai' | 'transfer',
+        tanggalBayar: bayarForm.tanggalBayar || undefined,
         details,
       }, studentScope)
       if (res.error) { setMsg(res.error); return }
       setBayarModal(null)
-      setBayarForm({ jumlah: '', metode: 'tunai', selectedItems: [] })
+      setBayarForm({ jumlah: '', metode: 'tunai', tanggalBayar: '', selectedItems: [] })
 
       if (res.data?.nomorKuitansi) {
         const isLunas = (dspt.nominal_target - (dspt.total_dibayar + jumlahDibayar) - dspt.total_diskon) <= 0
@@ -243,6 +259,8 @@ export function BukuBesarClient({
           bayarForm.metode,
           rincianBayar,
           isLunas,
+          'Bendahara Komite',
+          res.data.tanggalBayar,
         ))
         setKuitansiOpen(true)
       }
@@ -289,6 +307,17 @@ export function BukuBesarClient({
       } catch {
         setMsg('Gagal membatalkan transaksi. Periksa hak akses atau coba muat ulang halaman.')
       }
+    })
+  }
+
+  async function handleUpdatePaymentDate(e: React.FormEvent) {
+    e.preventDefault()
+    if (!editDateModal) return
+    if (editDateModal.alasan.trim().length < 3) { setMsg('Alasan perubahan tanggal minimal 3 karakter'); return }
+    startTransition(async () => {
+      const res = await updateTanggalBayarTransaksi(editDateModal.id, editDateModal.tanggal, editDateModal.alasan, studentScope)
+      setMsg(res.error ?? res.success ?? '')
+      if (!res.error) { setEditDateModal(null); router.refresh() }
     })
   }
 
@@ -361,7 +390,7 @@ export function BukuBesarClient({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {dsptIsInput && dsptSisa > 0 && (
-                      <Button size="sm" className="h-8 gap-1.5 text-xs" onClick={() => setBayarModal({ type: 'dspt' })}>
+                      <Button size="sm" className="h-8 gap-1.5 text-xs" onClick={() => { setMsg(''); setBayarForm({ jumlah: '', metode: 'tunai', tanggalBayar: '', selectedItems: [] }); setBayarModal({ type: 'dspt' }) }}>
                         <Plus className="h-3.5 w-3.5" /> Catat Bayar
                       </Button>
                     )}
@@ -513,7 +542,7 @@ export function BukuBesarClient({
                     <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">LUNAS</span>
                   ) : (
                     <Button size="sm" className="h-7 bg-blue-600 text-xs text-white hover:bg-blue-700"
-                      onClick={() => { setSaldoAwalBayarJumlah(''); setSaldoAwalBayarModal(true) }}>
+                      onClick={() => { setSaldoAwalBayarJumlah(''); setSaldoAwalBayarMetode('tunai'); setSaldoAwalBayarTanggal(''); setSaldoAwalBayarModal(true) }}>
                       Catat Bayar
                     </Button>
                   )}
@@ -562,6 +591,25 @@ export function BukuBesarClient({
                     onValueChange={raw => setSaldoAwalBayarJumlah(raw)}
                     placeholder="0" autoFocus required />
                 </div>
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs font-medium leading-none">Metode Pembayaran</legend>
+                  <div className="flex gap-3 pt-1">
+                    {(['tunai', 'transfer'] as const).map(m => (
+                      <label key={m} className="flex cursor-pointer items-center gap-2">
+                        <input type="radio" name="spp_metode" value={m} checked={saldoAwalBayarMetode === m}
+                          onChange={() => setSaldoAwalBayarMetode(m)} />
+                        <span className="text-sm">{m === 'tunai' ? 'Tunai' : 'Transfer Bank'}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <OptionalPaymentDateField
+                  key={`spp-${saldoAwalBayarModal}`}
+                  id="spp-bayar-tanggal"
+                  compact
+                  value={saldoAwalBayarTanggal}
+                  onChange={setSaldoAwalBayarTanggal}
+                />
                 <div className="flex gap-2 pt-1">
                   <Button type="button" variant="outline" size="sm" className="h-9 flex-1 text-sm" onClick={() => setSaldoAwalBayarModal(false)}>Batal</Button>
                   <Button type="submit" size="sm" className="h-9 flex-1 text-sm" disabled={isPending || !saldoAwalBayarJumlah}>
@@ -621,11 +669,20 @@ export function BukuBesarClient({
                 {transaksi.length === 0 && (
                   <TableRow><TableCell colSpan={8} className="py-10 text-center text-sm text-slate-400">Belum ada transaksi</TableCell></TableRow>
                 )}
-                {transaksi.map((trx: any) => (
+                {transaksi.map((trx: any) => {
+                  const effectiveDate = trx.tanggal_bayar || dateInputWIB(trx.created_at)
+                  const recordedDate = dateInputWIB(trx.created_at)
+                  const isBackdated = Boolean(effectiveDate && recordedDate && effectiveDate !== recordedDate)
+                  return (
                   <TableRow key={trx.id} className={trx.is_void ? 'opacity-50' : ''}>
                     <TableCell className="font-mono text-[11px] text-slate-600 dark:text-slate-300">{trx.nomor_kuitansi}</TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-slate-600 dark:text-slate-400">
-                      {formatDateWIB(trx.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}
+                      <div>{formatDateWIB(effectiveDate, { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+                      {isBackdated && (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                          Dicatat {formatDateWIB(trx.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell>
                       <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-medium uppercase text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
@@ -651,8 +708,14 @@ export function BukuBesarClient({
                         {!trx.is_void && !trx.is_synthetic && (
                           <>
                             <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                              title="Cetak kuitansi"
                               onClick={() => openKuitansiFromTrx(trx)}>
                               <Printer className="h-2.5 w-2.5" />
+                            </Button>
+                            <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                              title="Ubah tanggal bayar / transfer"
+                              onClick={() => { setMsg(''); setEditDateModal({ id: trx.id, nomor: trx.nomor_kuitansi || trx.id, tanggal: effectiveDate, alasan: '' }) }}>
+                              Ubah Tgl
                             </Button>
                             <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-rose-500 hover:bg-rose-50"
                               onClick={() => { setVoidAlasan(''); setVoidModal(trx.id) }}>
@@ -663,7 +726,8 @@ export function BukuBesarClient({
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                  )
+                })}
               </TableBody>
             </Table>
           </div>
@@ -705,6 +769,12 @@ export function BukuBesarClient({
                 ))}
               </div>
             </fieldset>
+            <OptionalPaymentDateField
+              key={`dspt-${Boolean(bayarModal)}`}
+              id="dspt-bayar-tanggal"
+              value={bayarForm.tanggalBayar}
+              onChange={v => setBayarForm(f => ({ ...f, tanggalBayar: v }))}
+            />
             {msg && <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-600">{msg}</p>}
             <div className="flex gap-2 pt-1">
               <Button type="button" variant="outline" size="sm" className="h-9 flex-1 text-sm" onClick={() => setBayarModal(null)}>Batal</Button>
@@ -783,6 +853,56 @@ export function BukuBesarClient({
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Ubah Tanggal Bayar */}
+      <Dialog open={!!editDateModal} onOpenChange={v => { if (!v) setEditDateModal(null) }}>
+        <DialogContent className="overflow-hidden rounded-xl p-0 sm:max-w-sm">
+          <DialogHeader className="border-b bg-slate-50 px-5 py-4 dark:bg-slate-800/50">
+            <DialogTitle className="text-sm font-semibold">Ubah Tanggal Bayar / Transfer</DialogTitle>
+          </DialogHeader>
+          {editDateModal && (
+            <form onSubmit={handleUpdatePaymentDate} className="space-y-4 p-5">
+              <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                No. Kuitansi: <strong className="font-mono text-slate-900 dark:text-white">{editDateModal.nomor}</strong>
+                <p className="mt-0.5 text-[11px] text-slate-500">Hanya mengubah tanggal efektif pembayaran pada rekap & BKU. Waktu catat sistem tetap tersimpan di log audit.</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-trx-tanggal" className="text-xs font-medium">Tanggal Masuk Dana / Transfer</Label>
+                <Input
+                  id="edit-trx-tanggal"
+                  type="date"
+                  min={MIN_PAYMENT_DATE}
+                  max={todayWIB()}
+                  value={editDateModal.tanggal}
+                  onChange={e => setEditDateModal(prev => prev ? { ...prev, tanggal: e.target.value } : null)}
+                  className="h-9 text-sm"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-trx-alasan" className="text-xs font-medium">Alasan Perubahan <span className="text-rose-500">*</span></Label>
+                <Input
+                  id="edit-trx-alasan"
+                  value={editDateModal.alasan}
+                  onChange={e => setEditDateModal(prev => prev ? { ...prev, alasan: e.target.value } : null)}
+                  className="h-9 text-sm"
+                  placeholder="Contoh: Transfer masuk bulan lalu, baru dikonfirmasi"
+                  minLength={3}
+                  maxLength={300}
+                  required
+                />
+              </div>
+              {msg && <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-600">{msg}</p>}
+              <div className="flex gap-2 pt-1">
+                <Button type="button" variant="outline" size="sm" className="h-9 flex-1 text-sm" onClick={() => setEditDateModal(null)}>Batal</Button>
+                <Button type="submit" size="sm" className="h-9 flex-1 text-sm" disabled={isPending || !editDateModal.tanggal || editDateModal.alasan.trim().length < 3}>
+                  {isPending ? 'Menyimpan...' : 'Simpan Tanggal'}
+                </Button>
+              </div>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
 

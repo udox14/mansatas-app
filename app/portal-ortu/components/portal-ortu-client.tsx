@@ -75,7 +75,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { PARENT_SUGGESTION_CATEGORIES } from '@/lib/parent-suggestions'
 import { PushNotificationBanner } from '@/components/shared/PushNotificationBanner'
 import { MarkdownViewer } from '@/components/documentation/markdown-viewer'
-import { currentTimeWIB, formatDateTimeWIB, formatDateWIB } from '@/lib/time'
+import { currentTimeWIB, dateInputWIB, formatDateTimeWIB, formatDateWIB } from '@/lib/time'
 import { DSPT_REMINDER_EVENT } from '@/lib/dspt-reminder-config'
 
 function rupiah(v: number) {
@@ -2445,7 +2445,11 @@ export function PortalOrtuClient({ data }: { data: any }) {
                 <div>
                   <h4 className="text-sm font-semibold text-slate-800">{t.kategori}</h4>
                   <p className="text-[11px] text-slate-400 mt-0.5">{t.nomor_kuitansi}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{formatDateTimeWIB(t.created_at)} WIB • {t.metode_bayar}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {t.tanggal_bayar && t.tanggal_bayar !== dateInputWIB(t.created_at)
+                      ? formatDateWIB(t.tanggal_bayar, { day: 'numeric', month: 'short', year: 'numeric' })
+                      : `${formatDateTimeWIB(t.created_at)} WIB`} • {t.metode_bayar}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center justify-between gap-3 sm:justify-end">

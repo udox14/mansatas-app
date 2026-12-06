@@ -76,6 +76,7 @@ interface TransaksiRow {
   jumlah_total: number
   is_void: number
   void_alasan: string | null
+  tanggal_bayar?: string | null
   created_at: string
   nama_input: string | null
   rincian: string | null
@@ -199,7 +200,7 @@ export function LaporanClient({ dsptRows, transaksi, kasKeluar, tunggakan, repor
   const matchingIncome = useMemo(() => {
     const term = search.trim().toLowerCase()
     return transaksi.filter(row => {
-      const tanggal = dateOnly(row.created_at)
+      const tanggal = row.tanggal_bayar || dateOnly(row.created_at)
       const matchTanggal = tanggal >= tanggalAwal && tanggal <= tanggalAkhir
       const matchKategori = kategori === 'semua' || row.kategori === kategori
       const matchSiswaStatus = row.kategori === 'manual' || matchSiswaStatusFilter(row.siswa_status, filterSiswaStatus)
@@ -647,9 +648,22 @@ export function LaporanClient({ dsptRows, transaksi, kasKeluar, tunggakan, repor
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {paginatedIncome.map(row => (
+                      {paginatedIncome.map(row => {
+                        const effectiveDate = row.tanggal_bayar || dateOnly(row.created_at)
+                        const recordedDate = dateOnly(row.created_at)
+                        const isBackdated = Boolean(effectiveDate && recordedDate && effectiveDate !== recordedDate)
+                        return (
                         <TableRow key={row.id} className={row.is_void ? 'opacity-50' : ''}>
-                          <TableCell className="whitespace-nowrap text-xs text-slate-500">{formatTanggalJam(row.created_at)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-slate-500">
+                            {isBackdated ? (
+                              <div>
+                                <p className="font-medium text-slate-700 dark:text-slate-200">{formatDateWIB(effectiveDate, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                                <p className="text-[10px] text-amber-700 dark:text-amber-400">Dicatat {formatDateWIB(row.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                              </div>
+                            ) : (
+                              formatTanggalJam(row.created_at)
+                            )}
+                          </TableCell>
                           <TableCell>
                             {row.kategori === 'manual' ? (
                               <span className="text-sm font-medium">{row.nama_lengkap}</span>
@@ -664,7 +678,8 @@ export function LaporanClient({ dsptRows, transaksi, kasKeluar, tunggakan, repor
                           <TableCell className="text-xs capitalize">{row.metode_bayar}</TableCell>
                           <TableCell className="text-right text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{formatRupiah(row.jumlah_total)}</TableCell>
                         </TableRow>
-                      ))}
+                        )
+                      })}
                       {transaksiPeriode.length === 0 && (
                         <TableRow><TableCell colSpan={5} className="py-8 text-center text-sm text-slate-400">Tidak ada pemasukan pada periode ini.</TableCell></TableRow>
                       )}
@@ -894,9 +909,15 @@ export function LaporanClient({ dsptRows, transaksi, kasKeluar, tunggakan, repor
             <>
               <PrintSection title={`Rincian Pemasukan (${transaksiPrint.length} transaksi)`}>
                 <PrintTable headers={['Tanggal', 'Kuitansi', 'Nama', 'Kelas', 'Sumber', 'Metode', 'Rincian', 'Jumlah']}>
-                  {transaksiPrint.map(row => (
+                  {transaksiPrint.map(row => {
+                    const effectiveDate = row.tanggal_bayar || dateOnly(row.created_at)
+                    const recordedDate = dateOnly(row.created_at)
+                    const isBackdated = Boolean(effectiveDate && recordedDate && effectiveDate !== recordedDate)
+                    return (
                     <tr key={row.id}>
-                      <td className="whitespace-nowrap">{formatTanggalJam(row.created_at)}</td>
+                      <td className="whitespace-nowrap">
+                        {isBackdated ? formatDateWIB(effectiveDate, { day: 'numeric', month: 'short', year: 'numeric' }) : formatTanggalJam(row.created_at)}
+                      </td>
                       <td>{row.nomor_kuitansi ?? '-'}</td>
                       <td>{row.nama_lengkap}</td>
                       <td>{row.kelas ?? '-'}</td>
@@ -905,7 +926,8 @@ export function LaporanClient({ dsptRows, transaksi, kasKeluar, tunggakan, repor
                       <td>{row.rincian ?? '-'}</td>
                       <td className="whitespace-nowrap text-right">{formatRupiah(row.jumlah_total)}</td>
                     </tr>
-                  ))}
+                    )
+                  })}
                   {transaksiPrint.length === 0 ? <EmptyPrintRow colSpan={8} /> : null}
                 </PrintTable>
               </PrintSection>

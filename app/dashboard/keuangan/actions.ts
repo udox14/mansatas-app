@@ -4,8 +4,10 @@ import { getDB } from '@/utils/db-server'
 import { getSession } from '@/utils/auth/server'
 import { revalidatePath } from 'next/cache'
 import { getOrSetFinanceCache, invalidateFinanceCache } from '@/lib/finance-cache'
-import { checkFeatureAccess } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { todayWIB } from '@/lib/time'
+import { resolvePaymentDate } from '@/lib/finance-date'
+import { logActivity } from '@/lib/activity-log'
 import { emitConfiguredNotification, getStudentNotificationContext } from '@/lib/notification-engine'
 import { studentFinanceScopeSql, type StudentFinanceScope } from './student-finance-scope'
 export type { StudentFinanceScope } from './student-finance-scope'
@@ -43,6 +45,8 @@ function revalidateFinanceStudentViews() {
   revalidatePath('/dashboard/keuangan/dspt/nonaktif')
   revalidatePath('/dashboard/keuangan/export')
   revalidatePath('/dashboard/keuangan/laporan')
+  revalidatePath('/dashboard/keuangan/kas-keluar')
+  revalidatePath('/dashboard/keuangan/transaksi')
   revalidatePath('/dashboard')
 }
 
@@ -124,7 +128,7 @@ export async function getDsptList(scope: StudentFinanceScope = 'active', filters
     LEFT JOIN (
       SELECT td.ref_id, 
              GROUP_CONCAT(DISTINCT t.metode_bayar) AS metode_bayar_set,
-             GROUP_CONCAT(DISTINCT strftime('%Y-%m', t.created_at)) AS bulan_bayar_set
+             GROUP_CONCAT(DISTINCT strftime('%Y-%m', COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')))) AS bulan_bayar_set
       FROM fin_transaksi_detail td
       JOIN fin_transaksi t ON t.id = td.transaksi_id
       WHERE td.ref_type = 'dspt'
@@ -403,11 +407,19 @@ export async function setSppSaldoAwal(siswaId: string, jumlah: number, keteranga
   return { error: null, success: 'Saldo awal SPP disimpan' }
 }
 
-export async function bayarSaldoAwalSpp(saldoAwalId: string, jumlahBayar: number, scope: StudentFinanceScope) {
+export async function bayarSaldoAwalSpp(
+  saldoAwalId: string,
+  jumlahBayar: number,
+  scope: StudentFinanceScope,
+  options?: { metodeBayar?: 'tunai' | 'transfer'; tanggalBayar?: string },
+) {
   const { db, userId } = await requireAuth('keuangan-dspt')
   const rec = await db.prepare(`SELECT sa.siswa_id, sa.jumlah, sa.total_dibayar FROM fin_spp_saldo_awal sa JOIN siswa s ON s.id=sa.siswa_id WHERE sa.id = ? AND ${studentScopeSql(scope)}`).bind(saldoAwalId).first<any>()
   if (!rec) return { error: 'Data tidak ditemukan', success: null }
   if (jumlahBayar <= 0) return { error: 'Jumlah bayar harus lebih dari 0', success: null }
+  const resolvedDate = resolvePaymentDate(options?.tanggalBayar)
+  if (resolvedDate.error) return { error: resolvedDate.error, success: null }
+  const metodeBayar: 'tunai' | 'transfer' = options?.metodeBayar === 'transfer' ? 'transfer' : 'tunai'
   const currentDibayar = rec.total_dibayar ?? 0
   const sisa = Math.max(0, rec.jumlah - currentDibayar)
   if (sisa <= 0) return { error: 'Tunggakan awal SPP sudah lunas', success: null }
@@ -427,17 +439,28 @@ export async function bayarSaldoAwalSpp(saldoAwalId: string, jumlahBayar: number
       UPDATE fin_spp_saldo_awal SET total_dibayar=?, status=?, updated_at=datetime('now') WHERE id=?
     `).bind(newDibayar, status, saldoAwalId),
     db.prepare(`
-      INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, jumlah_total, input_oleh, nomor_kuitansi)
-      VALUES (?, ?, 'spp', 'tunai', ?, ?, ?)
-    `).bind(transaksiId, rec.siswa_id, jumlahTercatat, userId, nomorKuitansi),
+      INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, jumlah_total, input_oleh, nomor_kuitansi, tanggal_bayar)
+      VALUES (?, ?, 'spp', ?, ?, ?, ?, ?)
+    `).bind(transaksiId, rec.siswa_id, metodeBayar, jumlahTercatat, userId, nomorKuitansi, resolvedDate.date),
     db.prepare(`
       INSERT INTO fin_transaksi_detail (id, transaksi_id, ref_type, ref_id, jumlah)
       VALUES (?, ?, 'spp_saldo_awal', ?, ?)
     `).bind(generateId(), transaksiId, saldoAwalId, jumlahTercatat),
   ])
+  if (resolvedDate.isBackdated) {
+    await logActivity({
+      db,
+      module: 'keuangan',
+      action: 'backdate_payment',
+      summary: `Mencatat pembayaran SPP ${nomorKuitansi} dengan tanggal bayar ${resolvedDate.date}`,
+      entityType: 'fin_transaksi',
+      entityId: transaksiId,
+      entityLabel: nomorKuitansi,
+      metadata: { siswaId: rec.siswa_id, kategori: 'spp', metodeBayar, jumlah: jumlahTercatat, tanggalBayar: resolvedDate.date },
+    })
+  }
   revalidatePath(`/dashboard/keuangan/siswa/${rec.siswa_id}`)
   revalidateFinanceStudentViews()
-  revalidatePath('/dashboard/keuangan/transaksi')
   return { error: null, success: `Pembayaran ${status === 'lunas' ? '— Tunggakan awal LUNAS!' : 'berhasil dicatat'}` }
 }
 
@@ -597,12 +620,15 @@ export async function catatTransaksi(payload: {
   siswaId: string
   kategori: 'dspt'
   metodeBayar: 'tunai' | 'transfer'
+  tanggalBayar?: string
   details: Array<{ refType: string; refId: string; jumlah: number }>
 }, scope: StudentFinanceScope) {
   const { db, userId } = await requireAuth('keuangan-dspt')
   if (!(await studentMatchesScope(db, payload.siswaId, scope))) return { error: 'Status siswa sudah berpindah dari view ini. Muat ulang halaman.', success: null }
   const jumlahTotal = payload.details.reduce((sum, d) => sum + d.jumlah, 0)
   if (jumlahTotal <= 0) return { error: 'Jumlah pembayaran tidak valid', success: null }
+  const resolvedDate = resolvePaymentDate(payload.tanggalBayar)
+  if (resolvedDate.error) return { error: resolvedDate.error, success: null }
 
   // Generate nomor kuitansi
   const seq = await db.prepare(
@@ -619,9 +645,9 @@ export async function catatTransaksi(payload: {
 
   // Insert header transaksi
   stmts.push(db.prepare(`
-    INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, jumlah_total, input_oleh, nomor_kuitansi)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).bind(transaksiId, payload.siswaId, payload.kategori, payload.metodeBayar, jumlahTotal, userId, nomorKuitansi))
+    INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, jumlah_total, input_oleh, nomor_kuitansi, tanggal_bayar)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(transaksiId, payload.siswaId, payload.kategori, payload.metodeBayar, jumlahTotal, userId, nomorKuitansi, resolvedDate.date))
 
   // Insert detail + update tagihan
   for (const d of payload.details) {
@@ -654,11 +680,23 @@ export async function catatTransaksi(payload: {
   // Recalculate status (setelah batch selesai)
   await recalcTagihanStatus(db, payload.details)
 
+  if (resolvedDate.isBackdated) {
+    await logActivity({
+      db,
+      module: 'keuangan',
+      action: 'backdate_payment',
+      summary: `Mencatat pembayaran ${kat} ${nomorKuitansi} dengan tanggal bayar ${resolvedDate.date}`,
+      entityType: 'fin_transaksi',
+      entityId: transaksiId,
+      entityLabel: nomorKuitansi,
+      metadata: { siswaId: payload.siswaId, kategori: payload.kategori, metodeBayar: payload.metodeBayar, jumlah: jumlahTotal, tanggalBayar: resolvedDate.date },
+    })
+  }
+
   revalidatePath('/dashboard/keuangan')
   revalidateFinanceStudentViews()
-  revalidatePath('/dashboard/keuangan/transaksi')
   revalidatePath(`/dashboard/keuangan/siswa/${payload.siswaId}`)
-  return { error: null, success: 'Transaksi berhasil disimpan', data: { transaksiId, nomorKuitansi } }
+  return { error: null, success: 'Transaksi berhasil disimpan', data: { transaksiId, nomorKuitansi, tanggalBayar: resolvedDate.date } }
 }
 
 export async function getPendingDsptPaymentSubmissions(scope: StudentFinanceScope = 'active') {
@@ -702,9 +740,16 @@ export async function getDsptPaymentProofSubmissions(scope: StudentFinanceScope 
   return { data: result.results ?? [], error: null }
 }
 
-export async function konfirmasiDsptPaymentSubmission(submissionId: string, scope: StudentFinanceScope) {
+export async function konfirmasiDsptPaymentSubmission(
+  submissionId: string,
+  scope: StudentFinanceScope,
+  tanggalBayar?: string,
+) {
   const { db, userId } = await requireAuth('keuangan-dspt')
   await ensurePaymentSubmissionTable(db)
+
+  const resolvedDate = resolvePaymentDate(tanggalBayar)
+  if (resolvedDate.error) return { error: resolvedDate.error, success: null }
 
   const submission = await db.prepare(`
     SELECT p.*, d.nominal_target, d.total_dibayar, d.total_diskon
@@ -730,9 +775,9 @@ export async function konfirmasiDsptPaymentSubmission(submissionId: string, scop
 
   await db.batch([
     db.prepare(`
-      INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, bukti_transfer_url, jumlah_total, input_oleh, nomor_kuitansi)
-      VALUES (?, ?, 'dspt', ?, ?, ?, ?, ?)
-    `).bind(transaksiId, submission.siswa_id, metodeBayar, submission.bukti_url, jumlah, userId, nomorKuitansi),
+      INSERT INTO fin_transaksi (id, siswa_id, kategori, metode_bayar, bukti_transfer_url, jumlah_total, input_oleh, nomor_kuitansi, tanggal_bayar)
+      VALUES (?, ?, 'dspt', ?, ?, ?, ?, ?, ?)
+    `).bind(transaksiId, submission.siswa_id, metodeBayar, submission.bukti_url, jumlah, userId, nomorKuitansi, resolvedDate.date),
     db.prepare(`
       INSERT INTO fin_transaksi_detail (id, transaksi_id, ref_type, ref_id, jumlah)
       VALUES (?, ?, 'dspt', ?, ?)
@@ -757,6 +802,19 @@ export async function konfirmasiDsptPaymentSubmission(submissionId: string, scop
 
   await recalcTagihanStatus(db, [{ refType: 'dspt', refId: submission.dspt_id, jumlah }])
 
+  if (resolvedDate.isBackdated) {
+    await logActivity({
+      db,
+      module: 'keuangan',
+      action: 'backdate_payment',
+      summary: `Mengonfirmasi bukti DSPT ${nomorKuitansi} dengan tanggal bayar ${resolvedDate.date}`,
+      entityType: 'fin_transaksi',
+      entityId: transaksiId,
+      entityLabel: nomorKuitansi,
+      metadata: { submissionId, siswaId: submission.siswa_id, metodeBayar, jumlah, tanggalBayar: resolvedDate.date },
+    })
+  }
+
   try {
     const student = await getStudentNotificationContext(db, submission.siswa_id)
     if (student) {
@@ -767,7 +825,7 @@ export async function konfirmasiDsptPaymentSubmission(submissionId: string, scop
           ...student,
           nominal: new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(jumlah),
           nomor_kuitansi: nomorKuitansi,
-          tanggal: todayWIB(),
+          tanggal: resolvedDate.date,
         },
         db,
         parentType: 'keuangan',
@@ -870,6 +928,74 @@ export async function voidTransaksi(transaksiId: string, alasan: string, scope: 
   revalidatePath('/dashboard/keuangan/transaksi')
   if (trx.siswa_id) revalidatePath(`/dashboard/keuangan/siswa/${trx.siswa_id}`)
   return { error: null, success: 'Transaksi berhasil di-void' }
+}
+
+export async function updateTanggalBayarTransaksi(
+  transaksiId: string,
+  tanggalBayar: string,
+  alasan: string,
+  scope?: StudentFinanceScope,
+) {
+  const { db, userId } = await requireAuth('keuangan-dspt')
+  const roles = await getUserRoles(db, userId)
+  if (!roles.some(role => role === 'bendahara_komite' || role === 'super_admin')) {
+    return { error: 'Hanya Bendahara Komite atau Super Admin yang dapat mengubah tanggal bayar.', success: null }
+  }
+
+  const cleanReason = String(alasan || '').trim().replace(/\s+/g, ' ').slice(0, 300)
+  if (cleanReason.length < 3) {
+    return { error: 'Alasan perubahan tanggal wajib diisi minimal 3 karakter.', success: null }
+  }
+  const resolved = resolvePaymentDate(tanggalBayar)
+  if (!String(tanggalBayar || '').trim() || resolved.error) {
+    return { error: resolved.error || 'Tanggal bayar wajib diisi.', success: null }
+  }
+
+  const scopeClause = scope ? ` AND ${studentScopeSql(scope)}` : ''
+  const trx = await db.prepare(`
+    SELECT t.id, t.siswa_id, t.kategori, t.metode_bayar, t.jumlah_total, t.nomor_kuitansi,
+           t.is_void, t.created_at,
+           COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) AS effective_date,
+           s.nama_lengkap
+    FROM fin_transaksi t
+    JOIN siswa s ON s.id = t.siswa_id
+    WHERE t.id = ?${scopeClause}
+  `).bind(transaksiId).first<any>()
+  if (!trx) return { error: 'Transaksi tidak ditemukan.', success: null }
+  if (trx.is_void) return { error: 'Transaksi yang sudah void tidak dapat diubah tanggalnya.', success: null }
+
+  if (trx.effective_date === resolved.date) {
+    return { error: null, success: 'Tanggal bayar sudah sesuai.' }
+  }
+
+  const updated = await db.prepare(`
+    UPDATE fin_transaksi
+    SET tanggal_bayar = ?
+    WHERE id = ? AND is_void = 0
+  `).bind(resolved.date, transaksiId).run()
+  if (!updated.meta.changes) {
+    return { error: 'Transaksi sudah berubah. Muat ulang halaman.', success: null }
+  }
+
+  await logActivity({
+    db,
+    module: 'keuangan',
+    action: 'update_payment_date',
+    severity: 'warning',
+    summary: `Mengubah tanggal bayar ${trx.nomor_kuitansi || trx.id} (${trx.nama_lengkap}) dari ${trx.effective_date} ke ${resolved.date}: ${cleanReason}`,
+    entityType: 'fin_transaksi',
+    entityId: transaksiId,
+    entityLabel: trx.nomor_kuitansi || trx.nama_lengkap,
+    before: { tanggal_bayar: trx.effective_date, created_at: trx.created_at },
+    after: { tanggal_bayar: resolved.date, created_at: trx.created_at },
+    metadata: { siswaId: trx.siswa_id, kategori: trx.kategori, jumlah: trx.jumlah_total, reason: cleanReason },
+  })
+
+  revalidatePath('/dashboard/keuangan')
+  revalidateFinanceStudentViews()
+  if (trx.siswa_id) revalidatePath(`/dashboard/keuangan/siswa/${trx.siswa_id}`)
+  revalidatePath('/portal-ortu')
+  return { error: null, success: 'Tanggal bayar berhasil diperbarui.' }
 }
 
 // ─── Diskon ─────────────────────────────────────────────────────────────────
@@ -993,9 +1119,10 @@ export async function getDashboardStats(tahunAjaran?: string) {
   // Cashflow bulanan masuk (dari transaksi yang tidak di-void)
   const cashflowMasuk = await db.prepare(`
     SELECT bulan, SUM(total) total FROM (
-      SELECT CAST(strftime('%m',t.created_at) AS INTEGER) bulan, t.jumlah_total total
+      SELECT CAST(strftime('%m', COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours'))) AS INTEGER) bulan, t.jumlah_total total
       FROM fin_transaksi t JOIN siswa s ON s.id=t.siswa_id
-      WHERE t.is_void=0 AND s.status='aktif' AND t.kategori IN ('dspt','spp') AND strftime('%Y',t.created_at)=?
+      WHERE t.is_void=0 AND s.status='aktif' AND t.kategori IN ('dspt','spp')
+        AND strftime('%Y', COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')))=?
       UNION ALL
       SELECT CAST(strftime('%m',transaction_date) AS INTEGER) bulan, amount total
       FROM fin_cashflow_entries
@@ -1043,11 +1170,11 @@ export async function getBukuBesarSiswa(siswaId: string) {
     db.prepare('SELECT * FROM fin_dspt WHERE siswa_id = ?').bind(siswaId).first<any>(),
     db.prepare('SELECT * FROM fin_spp_saldo_awal WHERE siswa_id = ?').bind(siswaId).first<any>(),
     db.prepare(`
-      SELECT t.*, u.nama_lengkap as nama_input
+      SELECT t.*, COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) AS tanggal_bayar, u.nama_lengkap as nama_input
       FROM fin_transaksi t
       LEFT JOIN "user" u ON u.id = t.input_oleh
       WHERE t.siswa_id = ?
-      ORDER BY t.created_at DESC
+      ORDER BY COALESCE(t.tanggal_bayar, date(t.created_at, '+7 hours')) DESC, t.created_at DESC
     `).bind(siswaId).all<any>(),
     db.prepare('SELECT * FROM fin_janji_bayar WHERE siswa_id = ? ORDER BY tanggal_janji ASC').bind(siswaId).all<any>(),
     db.prepare(`
@@ -1079,10 +1206,14 @@ export async function getBukuBesarSiswa(siswaId: string) {
         is_void: 0,
         void_alasan: null,
         created_at: sppSaldoAwal.updated_at ?? sppSaldoAwal.created_at,
+        tanggal_bayar: String(sppSaldoAwal.updated_at ?? sppSaldoAwal.created_at ?? '').slice(0, 10),
         nama_input: 'Sistem',
         is_synthetic: 1,
       })
-      transaksiRows.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      transaksiRows.sort((a: any, b: any) =>
+        String(b.tanggal_bayar || '').localeCompare(String(a.tanggal_bayar || '')) ||
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      )
     }
   }
 

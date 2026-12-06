@@ -31,6 +31,7 @@ import {
 } from './actions'
 import { KuitansiModal } from '../components/kuitansi-print'
 import type { KuitansiData } from '../components/kuitansi-print'
+import { OptionalPaymentDateField } from '../components/optional-payment-date-field'
 import type { DsptEntryMode, DsptPackage } from '@/lib/pmb-contract'
 import { useSearchParams } from 'next/navigation'
 
@@ -50,6 +51,7 @@ interface DsptForm {
   nominalTarget: string
   bayarSekarang: string
   metode: 'tunai' | 'transfer'
+  tanggalBayar: string
   diskon: string
   alasanDiskon: string
 }
@@ -646,7 +648,7 @@ export function DaftarUlangClient({
   const [existingDspt, setExistingDspt] = useState<ExistingDsptState | null>(null)
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [dspt, setDspt] = useState<DsptForm>({
-    nominalTarget: '', bayarSekarang: '', metode: 'tunai', diskon: '', alasanDiskon: '',
+    nominalTarget: '', bayarSekarang: '', metode: 'tunai', tanggalBayar: '', diskon: '', alasanDiskon: '',
   })
 
   const [isPending, startTransition] = useTransition()
@@ -728,13 +730,14 @@ export function DaftarUlangClient({
         ...prev,
         nominalTarget: String(data.dspt.nominal_target),
         bayarSekarang: '',
+        tanggalBayar: '',
         diskon: '',
         alasanDiskon: '',
       }))
     } else {
       setExistingDspt(null)
       const initialTarget = dsptSettings.mode === 'default' && dsptSettings.defaultAmount > 0 ? String(dsptSettings.defaultAmount) : ''
-      setDspt({ nominalTarget: initialTarget, bayarSekarang: '', metode: 'tunai', diskon: '', alasanDiskon: '' })
+      setDspt({ nominalTarget: initialTarget, bayarSekarang: '', metode: 'tunai', tanggalBayar: '', diskon: '', alasanDiskon: '' })
     }
   }
 
@@ -742,7 +745,7 @@ export function DaftarUlangClient({
     setSelectedSiswa(null)
     setExistingDsptId(null)
     setExistingDspt(null)
-    setDspt({ nominalTarget: dsptSettings.mode === 'default' ? String(dsptSettings.defaultAmount || '') : '', bayarSekarang: '', metode: 'tunai', diskon: '', alasanDiskon: '' })
+    setDspt({ nominalTarget: dsptSettings.mode === 'default' ? String(dsptSettings.defaultAmount || '') : '', bayarSekarang: '', metode: 'tunai', tanggalBayar: '', diskon: '', alasanDiskon: '' })
     setPackageId('')
     setOverrideReason('')
     setMsg(null)
@@ -782,6 +785,7 @@ export function DaftarUlangClient({
           nominalTarget: dsptTarget,
           bayarSekarang: dsptBayar,
           metode: dspt.metode,
+          tanggalBayar: dspt.tanggalBayar || undefined,
           diskon: dsptDiskon,
           alasanDiskon: dspt.alasanDiskon,
           existingDsptId,
@@ -988,6 +992,15 @@ export function DaftarUlangClient({
                   </SelectContent>
                 </Select>
               </div>
+              {parseNum(dspt.bayarSekarang) > 0 && (
+                <OptionalPaymentDateField
+                  key={selectedSiswa?.id || 'daftar-ulang'}
+                  id="daftar-ulang-tanggal-bayar"
+                  compact
+                  value={dspt.tanggalBayar}
+                  onChange={v => setDspt(p => ({ ...p, tanggalBayar: v }))}
+                />
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <NumInput
                   label="Diskon / Keringanan (Rp)"

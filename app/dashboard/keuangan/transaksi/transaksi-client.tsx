@@ -1,11 +1,15 @@
 'use client'
 
 import { CohortCards } from '@/components/dashboard/cohort-cards'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Printer, Search, SlidersHorizontal } from 'lucide-react'
+import { CalendarDays, Printer, Search, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
@@ -14,9 +18,11 @@ import {
 } from '@/components/ui/table'
 import { DataPagination, usePagination } from '@/components/ui/data-pagination'
 import { formatRupiah } from '@/lib/utils'
-import { dateInputWIB, formatDateTimeWIB } from '@/lib/time'
+import { dateInputWIB, formatDateTimeWIB, formatDateWIB, todayWIB } from '@/lib/time'
+import { MIN_PAYMENT_DATE } from '@/lib/finance-date'
 import { getKuitansiTahunAjaran } from '@/lib/tahun-ajaran'
 import { KuitansiModal, type KuitansiData } from '../components/kuitansi-print'
+import { updateTanggalBayarTransaksi } from '../actions'
 
 interface TransaksiRow {
   id: string
@@ -32,8 +38,10 @@ interface TransaksiRow {
   is_void: number
   void_alasan: string | null
   created_at: string
+  tanggal_bayar?: string | null
   nama_input: string | null
   rincian: string | null
+  is_synthetic?: number
 }
 
 const KATEGORI_LABEL: Record<string, string> = {
@@ -62,6 +70,7 @@ export function TransaksiClient({
   initialYear?: string
 }) {
   const router = useRouter()
+  const [isPending, startTransition] = useTransition()
   const [search, setSearch] = useState('')
   const [kategori, setKategori] = useState('semua')
   const [status, setStatus] = useState('aktif')
@@ -72,6 +81,8 @@ export function TransaksiClient({
   const [showExtraFilters, setShowExtraFilters] = useState(false)
   const [kuitansiData, setKuitansiData] = useState<KuitansiData | null>(null)
   const [kuitansiOpen, setKuitansiOpen] = useState(false)
+  const [editDateModal, setEditDateModal] = useState<{ id: string; nomor: string; nama: string; tanggal: string; alasan: string } | null>(null)
+  const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const { page, pageSize, setPage, setPageSize, paginate, reset } = usePagination(15)
 
   const angkatanOptions = useMemo(() => {
@@ -92,7 +103,7 @@ export function TransaksiClient({
         || (status === 'void' && !!row.is_void)
       const matchMetode = metodeBayar === 'semua'
         || (metodeBayar === 'tunai' ? row.metode_bayar === 'tunai' : row.metode_bayar === 'transfer' || row.metode_bayar === 'qris')
-      const tanggal = dateInputWIB(row.created_at)
+      const tanggal = row.tanggal_bayar || dateInputWIB(row.created_at)
       const matchTanggal = (!tanggalAwal || tanggal >= tanggalAwal) && (!tanggalAkhir || tanggal <= tanggalAkhir)
       return matchSearch && matchKategori && matchStatus && matchMetode && matchTanggal
     })
@@ -142,7 +153,7 @@ export function TransaksiClient({
     const kategoriLabel = row.kategori === 'dspt' ? 'DSPT' : 'SPP'
     setKuitansiData({
       nomorKuitansi: row.nomor_kuitansi,
-      tanggal: row.created_at,
+      tanggal: row.tanggal_bayar || row.created_at,
       kategori: kategoriLabel,
       tahunAjaran: getKuitansiTahunAjaran(tahunAjaranAktif, Boolean(row.kelas)),
       namaSiswa: row.nama_lengkap,
@@ -157,6 +168,21 @@ export function TransaksiClient({
       isLunas: !row.is_void,
     })
     setKuitansiOpen(true)
+  }
+
+  const handleSavePaymentDate = (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!editDateModal) return
+    startTransition(async () => {
+      const res = await updateTanggalBayarTransaksi(editDateModal.id, editDateModal.tanggal, editDateModal.alasan)
+      if (res.error) {
+        setActionMsg({ type: 'err', text: res.error })
+        return
+      }
+      setActionMsg({ type: 'ok', text: res.success ?? 'Tanggal bayar diperbarui.' })
+      setEditDateModal(null)
+      router.refresh()
+    })
   }
 
   return (
@@ -258,6 +284,19 @@ export function TransaksiClient({
         )}
       </search>
 
+      {actionMsg && (
+        <div
+          role={actionMsg.type === 'err' ? 'alert' : 'status'}
+          className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+            actionMsg.type === 'err'
+              ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+          }`}
+        >
+          {actionMsg.text}
+        </div>
+      )}
+
       {/* Compact Summary Strip */}
       <div className="grid grid-cols-2 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
         <div className="px-3.5 py-2.5">
@@ -284,7 +323,11 @@ export function TransaksiClient({
           {paginated.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-400">Tidak ada transaksi sesuai filter.</div>
           ) : (
-            paginated.map(row => (
+            paginated.map(row => {
+              const effectiveDate = row.tanggal_bayar || dateInputWIB(row.created_at)
+              const recordedDate = dateInputWIB(row.created_at)
+              const isBackdated = Boolean(effectiveDate && recordedDate && effectiveDate !== recordedDate)
+              return (
               <div
                 key={`m-${row.id}`}
                 onClick={() => openDetail(row)}
@@ -302,7 +345,11 @@ export function TransaksiClient({
                     <p className="mt-0.5 text-xs text-slate-500">
                       {row.kelas ?? '-'}{row.nisn ? ` · ${row.nisn}` : ''} · {row.nomor_kuitansi}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{formatTanggal(row.created_at)}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      {isBackdated
+                        ? `${formatDateWIB(effectiveDate, { day: 'numeric', month: 'short', year: 'numeric' })} · Dicatat ${formatDateWIB(row.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}`
+                        : formatTanggal(row.created_at)}
+                    </p>
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatRupiah(row.jumlah_total)}</p>
@@ -311,22 +358,40 @@ export function TransaksiClient({
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <span className="text-[11px] text-slate-400">Petugas: {row.nama_input ?? '-'}</span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!!row.is_void}
-                    className="h-7 gap-1 px-2.5 text-xs"
-                    onClick={event => {
-                      event.stopPropagation()
-                      openKuitansi(row)
-                    }}
-                  >
-                    <Printer className="h-3 w-3" /> Kuitansi
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {!row.is_void && !row.is_synthetic && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 gap-1 px-2 text-xs text-slate-600 dark:text-slate-300"
+                        onClick={event => {
+                          event.stopPropagation()
+                          setActionMsg(null)
+                          setEditDateModal({ id: row.id, nomor: row.nomor_kuitansi, nama: row.nama_lengkap, tanggal: effectiveDate, alasan: '' })
+                        }}
+                      >
+                        <CalendarDays className="h-3 w-3" /> Ubah Tgl
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!!row.is_void}
+                      className="h-7 gap-1 px-2.5 text-xs"
+                      onClick={event => {
+                        event.stopPropagation()
+                        openKuitansi(row)
+                      }}
+                    >
+                      <Printer className="h-3 w-3" /> Kuitansi
+                    </Button>
+                  </div>
                 </div>
               </div>
-            ))
+              )
+            })
           )}
         </div>
 
@@ -353,14 +418,25 @@ export function TransaksiClient({
                   </TableCell>
                 </TableRow>
               )}
-              {paginated.map(row => (
+              {paginated.map(row => {
+                const effectiveDate = row.tanggal_bayar || dateInputWIB(row.created_at)
+                const recordedDate = dateInputWIB(row.created_at)
+                const isBackdated = Boolean(effectiveDate && recordedDate && effectiveDate !== recordedDate)
+                return (
                 <TableRow
                   key={row.id}
                   onClick={() => openDetail(row)}
                   className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 ${row.is_void ? 'opacity-60' : ''}`}
                 >
                   <TableCell className="whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
-                    {formatTanggal(row.created_at)}
+                    {isBackdated ? (
+                      <div>
+                        <p className="font-medium text-slate-700 dark:text-slate-200">{formatDateWIB(effectiveDate, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                        <p className="text-[10px] text-amber-700 dark:text-amber-400">Dicatat {formatDateWIB(row.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                      </div>
+                    ) : (
+                      formatTanggal(row.created_at)
+                    )}
                   </TableCell>
                   <TableCell>
                     <p className="text-sm font-medium text-slate-900 dark:text-slate-50">{row.nama_lengkap}</p>
@@ -390,23 +466,42 @@ export function TransaksiClient({
                   </TableCell>
                   <TableCell className="text-xs text-slate-400">{row.nama_input ?? '-'}</TableCell>
                   <TableCell>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={!!row.is_void}
-                      title={row.is_void ? 'Transaksi void tidak bisa dicetak' : 'Cetak kuitansi'}
-                      className="h-7 gap-1 px-2 text-[11px]"
-                      onClick={event => {
-                        event.stopPropagation()
-                        openKuitansi(row)
-                      }}
-                    >
-                      <Printer className="h-3 w-3" /> Print
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      {!row.is_void && !row.is_synthetic && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          title="Ubah tanggal bayar / transfer"
+                          className="h-7 px-2 text-[11px] text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                          onClick={event => {
+                            event.stopPropagation()
+                            setActionMsg(null)
+                            setEditDateModal({ id: row.id, nomor: row.nomor_kuitansi, nama: row.nama_lengkap, tanggal: effectiveDate, alasan: '' })
+                          }}
+                        >
+                          <CalendarDays className="h-3 w-3" />
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!!row.is_void}
+                        title={row.is_void ? 'Transaksi void tidak bisa dicetak' : 'Cetak kuitansi'}
+                        className="h-7 gap-1 px-2 text-[11px]"
+                        onClick={event => {
+                          event.stopPropagation()
+                          openKuitansi(row)
+                        }}
+                      >
+                        <Printer className="h-3 w-3" /> Print
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
-              ))}
+                )
+              })}
             </TableBody>
           </Table>
         </div>
@@ -420,6 +515,54 @@ export function TransaksiClient({
           entityLabel="transaksi"
         />
       </div>
+      <Dialog open={!!editDateModal} onOpenChange={open => { if (!open) setEditDateModal(null) }}>
+        <DialogContent className="overflow-hidden rounded-xl p-0 sm:max-w-sm">
+          <DialogHeader className="border-b bg-slate-50 px-5 py-4 dark:bg-slate-800/50">
+            <DialogTitle className="text-sm font-semibold">Ubah Tanggal Bayar / Transfer</DialogTitle>
+          </DialogHeader>
+          {editDateModal && (
+            <form onSubmit={handleSavePaymentDate} className="space-y-4 p-5">
+              <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <p className="font-semibold text-slate-900 dark:text-white">{editDateModal.nama}</p>
+                <p className="font-mono text-[11px] text-slate-500">{editDateModal.nomor}</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="trx-edit-tanggal" className="text-xs font-medium">Tanggal Masuk Dana / Transfer</Label>
+                <Input
+                  id="trx-edit-tanggal"
+                  type="date"
+                  min={MIN_PAYMENT_DATE}
+                  max={todayWIB()}
+                  value={editDateModal.tanggal}
+                  onChange={event => setEditDateModal(prev => prev ? { ...prev, tanggal: event.target.value } : null)}
+                  className="h-9 text-sm"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="trx-edit-alasan" className="text-xs font-medium">Alasan Perubahan <span className="text-rose-500">*</span></Label>
+                <Input
+                  id="trx-edit-alasan"
+                  value={editDateModal.alasan}
+                  onChange={event => setEditDateModal(prev => prev ? { ...prev, alasan: event.target.value } : null)}
+                  className="h-9 text-sm"
+                  placeholder="Contoh: Transfer masuk bulan lalu, baru dikonfirmasi"
+                  minLength={3}
+                  maxLength={300}
+                  required
+                />
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button type="button" variant="outline" size="sm" className="h-9 flex-1 text-sm" onClick={() => setEditDateModal(null)}>Batal</Button>
+                <Button type="submit" size="sm" className="h-9 flex-1 text-sm" disabled={isPending || !editDateModal.tanggal || editDateModal.alasan.trim().length < 3}>
+                  {isPending ? 'Menyimpan...' : 'Simpan Tanggal'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <KuitansiModal
         data={kuitansiData}
         open={kuitansiOpen}
