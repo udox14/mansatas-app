@@ -14,6 +14,7 @@ vi.mock('@/lib/features', async importOriginal => {
 })
 vi.mock('@/lib/activity-log', () => ({ logActivity: vi.fn(), ensureActivityLogTables: vi.fn() }))
 vi.mock('server-only', () => ({}))
+vi.mock('@/lib/action-security', () => ({ requireActionAccess: async () => undefined }))
 vi.mock('@/utils/db-server', () => ({ getDB: async () => runtime.db }))
 vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: async () => ({ env: { NOTIFICATION_QUEUE: { send: runtime.queue } } }) }))
 vi.mock('@/lib/schema-guard', () => ({ ensureSchemaOnce: async (_key: string, ensure: () => Promise<unknown>) => ensure() }))
@@ -983,5 +984,42 @@ describe('homeroom attendance session notifications', () => {
     const staff = staffMessages()
     expect(staff).toHaveLength(2)
     expect(staff[0].dispatchId).toBe(staff[1].dispatchId)
+  })
+})
+
+describe('teacher note print follows Perizinan over a semester range', () => {
+  beforeEach(() => { sqlite.exec('ALTER TABLE absensi_siswa ADD COLUMN id TEXT') })
+  async function printedNotes() {
+    const { getCatatanAbsenOlehGuru } = await import('@/app/dashboard/rekap-absensi/actions')
+    runtime.roles = ['super_admin']
+    setTime('2026-10-20T00:00:00Z')
+    return getCatatanAbsenOlehGuru({ tglMulai: '2026-08-01', tglSelesai: '2026-10-16', kelasId: 'class' })
+  }
+  it.each([
+    ['school activity on the first block only', "INSERT INTO alasan_izin_kelas VALUES ('BIMBINGAN LOMBA',1)", '[1,2]'],
+    ['ordinary class permission for the whole day', '', null],
+    ['class permission on hours outside the schedule', '', '[3,4]'],
+  ])('hides teacher Izin when Perizinan exists: %s', async (_label, setup, jam) => {
+    raw('IZIN'); raw('IZIN','language')
+    if (setup) sqlite.exec(setup)
+    sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,?,?,?,?)')
+      .run('s',date,'BIMBINGAN LOMBA','Persiapan KKRI',jam,'teacher','2026-10-02T00:00:00Z')
+    const result = await printedNotes()
+    expect(result.error).toBeNull()
+    expect(result.data).toEqual([])
+    expect(result.summary).toMatchObject({ izin: 0 })
+  })
+  it('hides teacher Izin when the student left the complex that day', async () => {
+    raw('IZIN'); raw('HADIR','language')
+    sqlite.prepare('INSERT INTO izin_keluar_komplek VALUES (?,?,?,?,?)')
+      .run('s','IZIN KE POTO KOPI', `${date}T07:10:00+07:00`,`${date}T09:00:00+07:00`,'teacher')
+    const result = await printedNotes()
+    expect(result.data).toEqual([])
+  })
+  it('still prints teacher Izin when there is no Perizinan that day', async () => {
+    raw('IZIN')
+    const result = await printedNotes()
+    expect(result.data).toHaveLength(1)
+    expect(result.summary).toMatchObject({ izin: 1 })
   })
 })
