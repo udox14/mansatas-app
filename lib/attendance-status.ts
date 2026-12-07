@@ -278,3 +278,7 @@ export function isAttendanceNoteFilled(catatan: string | null | undefined) {
 export function isAttendanceNoteMissing(row: { status: string | null | undefined; catatan?: string | null }) {
   return attendanceNoteRequired(row.status) && !isAttendanceNoteFilled(row.catatan)
 }
+
+export function attendanceNoteMissingMessage(count: number) {
+  return `Catatan wajib diisi untuk siswa yang Sakit atau Izin (${count} siswa belum ada catatan).`
+}
