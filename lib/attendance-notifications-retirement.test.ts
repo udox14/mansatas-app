@@ -28,7 +28,7 @@ vi.mock('@/lib/notification-engine', () => ({
   emitConfiguredNotification: vi.fn(),
 }))
 
-import { simpanAbsensi } from '@/app/dashboard/kehadiran/actions'
+import { koreksiAbsensiDariRekap, simpanAbsensi } from '@/app/dashboard/kehadiran/actions'
 import { simpanAbsensiDelegasi } from '@/app/dashboard/penugasan/actions'
 
 let db: DatabaseSync
@@ -132,5 +132,44 @@ describe('attendance without WhatsApp', () => {
     expect(db.prepare('SELECT status FROM absensi_sesi_siswa').get()?.status).toBe('HADIR')
     expect(state.dailyNotification).toHaveBeenCalledOnce()
     expect(state.attendanceNotification).toHaveBeenCalledWith(state.db, expect.objectContaining({ notifyIds: [], siswaIds: ['s'] }))
+  })
+})
+
+describe('rekap correction note requirement', () => {
+  const save = (status: string, catatan: string) =>
+    simpanAbsensi('assignment', '2026-10-01', '07:00', '08:00', 1, 2, 2, [{ siswa_id: 's', status, catatan }])
+  const notes = () => ({
+    sesi: db.prepare('SELECT status, catatan FROM absensi_sesi_siswa').get(),
+    absensi: db.prepare('SELECT status, catatan FROM absensi_siswa').get(),
+  })
+  beforeEach(() => {
+    db.exec(`
+      ALTER TABLE absensi_siswa ADD COLUMN updated_at TEXT;
+      CREATE UNIQUE INDEX absensi_siswa_unique ON absensi_siswa(penugasan_id, siswa_id, tanggal);
+    `)
+  })
+
+  it('rejects changing a session to IZIN without any note', async () => {
+    expect((await save('ALFA', '')).success).toBeTruthy()
+    const result = await koreksiAbsensiDariRekap('assignment', '2026-10-01', [{ siswa_id: 's', status: 'IZIN' }])
+    expect(result.error).toMatch(/Catatan wajib diisi/)
+    expect(notes()).toMatchObject({ sesi: { status: 'ALFA', catatan: null }, absensi: { status: 'ALFA', catatan: null } })
+  })
+
+  it('stores the note written during the correction', async () => {
+    expect((await save('ALFA', '')).success).toBeTruthy()
+    const result = await koreksiAbsensiDariRekap('assignment', '2026-10-01', [{ siswa_id: 's', status: 'IZIN', catatan: '  Lomba pidato ' }])
+    expect(result.error).toBeUndefined()
+    expect(notes()).toMatchObject({
+      sesi: { status: 'IZIN', catatan: 'Lomba pidato' },
+      absensi: { status: 'IZIN', catatan: 'Lomba pidato' },
+    })
+  })
+
+  it('reuses the existing teacher note when it is already meaningful', async () => {
+    expect((await save('SAKIT', 'Demam sejak pagi')).success).toBeTruthy()
+    const result = await koreksiAbsensiDariRekap('assignment', '2026-10-01', [{ siswa_id: 's', status: 'IZIN' }])
+    expect(result.error).toBeUndefined()
+    expect(notes()).toMatchObject({ sesi: { status: 'IZIN', catatan: 'Demam sejak pagi' }, absensi: { status: 'IZIN', catatan: 'Demam sejak pagi' } })
   })
 })

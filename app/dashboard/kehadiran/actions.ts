@@ -15,7 +15,7 @@ import { prepareAttendanceNotificationWork, flushAttendanceNotificationOutbox } 
 import { ensureSchemaOnce } from '@/lib/schema-guard'
 import { invalidateAttendanceCache } from '@/lib/attendance-cache'
 import { requireActionAccess } from '@/lib/action-security'
-import { attendanceNoteMissingMessage, isAttendanceNoteMissing } from '@/lib/attendance-status'
+import { attendanceNoteMissingMessage, isAttendanceNoteFilled, isAttendanceNoteMissing } from '@/lib/attendance-status'
 import {
   getKbmExceptionsForDate,
   getKalenderDateStatus,
@@ -558,7 +558,7 @@ export async function simpanAbsensi(
 export async function koreksiAbsensiDariRekap(
   penugasanId: string,
   tanggal: string,
-  changes: Array<{ siswa_id: string; status: 'HADIR' | 'SAKIT' | 'IZIN' | 'ALFA' }>,
+  changes: Array<{ siswa_id: string; status: 'HADIR' | 'SAKIT' | 'IZIN' | 'ALFA'; catatan?: string }>,
 ): Promise<{ error?: string; success?: string }> {
   const user = await getCurrentUser()
   if (!user) return { error: 'Unauthorized' }
@@ -582,7 +582,8 @@ export async function koreksiAbsensiDariRekap(
 
   const validStatuses = new Set(['HADIR', 'SAKIT', 'IZIN', 'ALFA'])
   const unique = new Map(changes.map(change => [change.siswa_id, change]))
-  if ([...unique.values()].some(change => !change.siswa_id || !validStatuses.has(change.status))) {
+  if ([...unique.values()].some(change => !change.siswa_id || !validStatuses.has(change.status)
+    || (change.catatan !== undefined && (typeof change.catatan !== 'string' || change.catatan.length > 500)))) {
     return { error: 'Status absensi tidak valid.' }
   }
   const studentIds = [...unique.keys()]
@@ -597,6 +598,19 @@ export async function koreksiAbsensiDariRekap(
     FROM absensi_sesi_siswa WHERE penugasan_id = ? AND tanggal = ?
   `).bind(penugasanId, tanggal).all<any>()
   const existingMap = new Map((existing.results || []).map(row => [row.siswa_id, row]))
+  // Sesi lama bisa belum punya snapshot; catatan guru tetap dibaca dari absensi_siswa.
+  const legacyNotes = await db.prepare(`
+    SELECT siswa_id, catatan FROM absensi_siswa WHERE penugasan_id = ? AND tanggal = ?
+  `).bind(penugasanId, tanggal).all<{ siswa_id: string; catatan: string | null }>()
+  const legacyNoteMap = new Map((legacyNotes.results || []).map(row => [row.siswa_id, row.catatan]))
+  const finalNote = (change: { siswa_id: string; catatan?: string }) => {
+    const provided = String(change.catatan || '').trim()
+    if (isAttendanceNoteFilled(provided)) return provided
+    return existingMap.get(change.siswa_id)?.catatan || legacyNoteMap.get(change.siswa_id) || null
+  }
+  const missingNotes = [...unique.values()]
+    .filter(change => isAttendanceNoteMissing({ status: change.status, catatan: finalNote(change) })).length
+  if (missingNotes > 0) return { error: attendanceNoteMissingMessage(missingNotes) }
   const scheduledSlots = await db.prepare(`
     SELECT MIN(jam_ke) AS jam_ke_mulai, MAX(jam_ke) AS jam_ke_selesai
     FROM jadwal_mengajar
@@ -618,13 +632,13 @@ export async function koreksiAbsensiDariRekap(
     const jamMulai = Number(previous.jam_ke_mulai)
     const jamSelesai = Number(previous.jam_ke_selesai)
     const jumlahJam = Number(previous.jumlah_jam)
-    const catatan = previous.catatan || null
+    const catatan = finalNote(change)
     statements.push(db.prepare(`
       INSERT INTO absensi_sesi_siswa
         (penugasan_id, siswa_id, tanggal, jam_ke_mulai, jam_ke_selesai, jumlah_jam, status, catatan, diinput_oleh, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
       ON CONFLICT(penugasan_id, siswa_id, tanggal) DO UPDATE SET
-        status = excluded.status, updated_at = excluded.updated_at
+        status = excluded.status, catatan = COALESCE(excluded.catatan, catatan), updated_at = excluded.updated_at
     `).bind(penugasanId, change.siswa_id, tanggal, jamMulai, jamSelesai, jumlahJam, change.status, catatan, user.id))
     if (change.status === 'HADIR') {
       statements.push(db.prepare('DELETE FROM absensi_siswa WHERE penugasan_id = ? AND siswa_id = ? AND tanggal = ?').bind(penugasanId, change.siswa_id, tanggal))
@@ -634,7 +648,7 @@ export async function koreksiAbsensiDariRekap(
           (penugasan_id, siswa_id, tanggal, jam_ke_mulai, jam_ke_selesai, jumlah_jam, status, catatan, diinput_oleh)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(penugasan_id, siswa_id, tanggal) DO UPDATE SET
-          status = excluded.status, updated_at = datetime('now')
+          status = excluded.status, catatan = COALESCE(excluded.catatan, catatan), updated_at = datetime('now')
       `).bind(penugasanId, change.siswa_id, tanggal, jamMulai, jamSelesai, jumlahJam, change.status, catatan, user.id))
     }
   }
