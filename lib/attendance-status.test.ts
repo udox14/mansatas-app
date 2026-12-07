@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isAttendanceNoteMissing,
   deriveDailyTeacherStatus,
   dailyAttendanceClock,
   isWaliDecisionPendingStatus,
@@ -165,5 +166,20 @@ describe('summarizePendingWaliDecisionDates', () => {
       { siswa_id: 's1', tanggal: '2026-08-12', status_akhir: 'HADIR', wali_status: null },
       { siswa_id: 's2', tanggal: '2026-08-12', status_akhir: 'PARSIAL', wali_status: 'ALFA' },
     ])).toEqual([])
+  })
+})
+
+describe('attendance note requirement', () => {
+  it.each([
+    [{ status: 'SAKIT', catatan: '' }, true],
+    [{ status: 'IZIN', catatan: '  ' }, true],
+    [{ status: 'IZIN', catatan: '..' }, true],
+    [{ status: 'IZIN', catatan: '---' }, true],
+    [{ status: 'IZIN', catatan: 'Lomba pidato' }, false],
+    [{ status: 'SAKIT', catatan: 'Flu' }, false],
+    [{ status: 'ALFA', catatan: '' }, false],
+    [{ status: 'HADIR', catatan: null }, false],
+  ])('%j missing note -> %s', (row, missing) => {
+    expect(isAttendanceNoteMissing(row)).toBe(missing)
   })
 })

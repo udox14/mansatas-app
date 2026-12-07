@@ -15,6 +15,7 @@ import { prepareAttendanceNotificationWork, flushAttendanceNotificationOutbox } 
 import { ensureSchemaOnce } from '@/lib/schema-guard'
 import { invalidateAttendanceCache } from '@/lib/attendance-cache'
 import { requireActionAccess } from '@/lib/action-security'
+import { isAttendanceNoteMissing } from '@/lib/attendance-status'
 import {
   getKbmExceptionsForDate,
   getKalenderDateStatus,
@@ -445,6 +446,10 @@ export async function simpanAbsensi(
     dataAbsen.some(row => !row.siswa_id || !validStatuses.has(row.status))
   ) {
     return { error: 'Data siswa atau status absensi tidak valid.' }
+  }
+  const missingNotes = dataAbsen.filter(isAttendanceNoteMissing).length
+  if (missingNotes > 0) {
+    return { error: `Catatan wajib diisi untuk siswa yang Sakit atau Izin (${missingNotes} siswa belum ada catatan).` }
   }
   const studentPlaceholders = uniqueStudentIds.map(() => '?').join(',')
   const students = await db.prepare(`

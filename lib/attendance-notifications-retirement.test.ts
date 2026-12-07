@@ -97,6 +97,22 @@ describe('attendance without WhatsApp', () => {
     else expect(db.prepare('SELECT status FROM delegasi_tugas').get()?.status).toBe('SELESAI')
   })
 
+  it.each([
+    ['SAKIT', ''],
+    ['IZIN', '   '],
+    ['IZIN', '-'],
+  ])('rejects %s without a meaningful note (%j)', async (status, catatan) => {
+    const result = await simpanAbsensi('assignment', '2026-10-01', '07:00', '08:00', 1, 2, 2, [{ siswa_id: 's', status, catatan }])
+    expect(result.error).toMatch(/Catatan wajib diisi/)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM absensi_siswa').get()?.n).toBe(0)
+  })
+
+  it.each(['SAKIT', 'IZIN'])('saves %s when the teacher writes a note', async status => {
+    const result = await simpanAbsensi('assignment', '2026-10-01', '07:00', '08:00', 1, 2, 2, [{ siswa_id: 's', status, catatan: 'Demam sejak pagi' }])
+    expect(result.error).toBeUndefined()
+    expect(db.prepare('SELECT status, catatan FROM absensi_siswa').get()).toMatchObject({ status, catatan: 'Demam sejak pagi' })
+  })
+
   it('preserves the daily notification when all students are present', async () => {
     const result = await simpanAbsensi('assignment', '2026-10-01', '07:00', '08:00', 1, 2, 2, [{ siswa_id: 's', status: 'HADIR', catatan: '' }])
     expect(result.success).toBeTruthy()

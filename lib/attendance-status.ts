@@ -261,3 +261,20 @@ export function deriveDailyTeacherStatus(input: {
     reason,
   }
 }
+
+/** Guru wajib menulis alasan setiap kali menandai siswa Sakit atau Izin di sesi KBM. */
+export const ATTENDANCE_NOTE_MIN_LENGTH = 3
+
+export function attendanceNoteRequired(status: string | null | undefined) {
+  return status === 'SAKIT' || status === 'IZIN'
+}
+
+/** Catatan dianggap terisi bila minimal 3 karakter dan memuat huruf/angka (bukan sekadar "-" atau "."). */
+export function isAttendanceNoteFilled(catatan: string | null | undefined) {
+  const text = String(catatan || '').trim()
+  return text.length >= ATTENDANCE_NOTE_MIN_LENGTH && /[\p{L}\p{N}]/u.test(text)
+}
+
+export function isAttendanceNoteMissing(row: { status: string | null | undefined; catatan?: string | null }) {
+  return attendanceNoteRequired(row.status) && !isAttendanceNoteFilled(row.catatan)
+}

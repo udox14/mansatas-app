@@ -151,8 +151,8 @@ export const APP_MODULES: ModuleItem[] = [
     summary: 'Rekap kehadiran siswa dari hasil input agenda guru dan validasi wali kelas.',
     description: 'Memantau tingkat kehadiran siswa di setiap mata pelajaran secara harian, mingguan, dan bulanan. Koreksi status disimpan lebih dahulu di perangkat per pengguna dan konteks rekap, lalu dikirim secara batch setelah 2 detik tanpa perubahan baru. Draft belum terkirim dipulihkan setelah refresh dan dicoba saat jaringan kembali; kegagalan ditampilkan dan dapat dicoba kembali.',
     roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru', 'wali_kelas', 'guru_piket'],
-    keyFeatures: ['Monitoring presensi jam ke jam', 'Ekspor rekap Excel/XLSX', 'Rekap persentase kehadiran per siswa', 'Rekap Sesi Saya dengan filter tahun ajaran terpisah dari mapel/kelas, default tahun ajaran aktif'],
-    inputs: ['Filter tanggal', 'Kelas', 'Tahun ajaran'],
+    keyFeatures: ['Monitoring presensi jam ke jam', 'Ekspor rekap Excel/XLSX', 'Rekap persentase kehadiran per siswa', 'Rekap Sesi Saya dengan filter tahun ajaran terpisah dari mapel/kelas, default tahun ajaran aktif', 'Input absensi sesi: memilih Sakit atau Izin langsung membuka kolom catatan dan catatan wajib diisi (minimal 3 karakter berisi huruf/angka); selama ada Sakit/Izin tanpa catatan, absensi kelas itu ditahan di perangkat dan tidak disinkronkan, dan server menolak penyimpanan tanpa catatan'],
+    inputs: ['Filter tanggal', 'Kelas', 'Tahun ajaran', 'Status presensi per siswa; catatan wajib untuk Sakit/Izin'],
     outputs: ['Rekap persentase hadir/sakit/izin/alfa', 'Laporan kehadiran bulanan'],
   },
   {

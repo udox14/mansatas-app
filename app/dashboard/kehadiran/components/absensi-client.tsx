@@ -14,6 +14,7 @@ import {
   type BlokMengajar, type SiswaAbsensi,
 } from '../actions'
 import { AvatarSiswa } from '@/components/ui/avatar-siswa'
+import { attendanceNoteRequired, isAttendanceNoteMissing } from '@/lib/attendance-status'
 import type { KbmException } from '@/lib/kalender-pendidikan'
 import { TeacherAttendanceReportPanel } from './teacher-attendance-grid-report'
 
@@ -138,6 +139,8 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [pesan, setPesan] = useState<{ tipe: 'sukses' | 'error'; teks: string } | null>(null)
   const [expandedNote, setExpandedNote] = useState<string | null>(null)
+  const [focusNoteFor, setFocusNoteFor] = useState<string | null>(null)
+  const noteInputRefs = useRef(new Map<string, HTMLInputElement>())
   const [hasChanges, setHasChanges] = useState(false)
   const syncInProgressRef = useRef(false)
   const activeAttendanceKeyRef = useRef<string | null>(null)
@@ -158,6 +161,8 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
     try {
       for (const [key, pending] of pendingEntries) {
         if (!navigator.onLine) break
+        // Sakit/Izin tanpa catatan ditahan di perangkat sampai guru melengkapinya.
+        if (pending.siswa.some(isAttendanceNoteMissing)) continue
         try {
           const res = await simpanAbsensi(
             pending.penugasanId, pending.tanggal,
@@ -271,7 +276,17 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
     setIsLoadingSiswa(false)
   }, [data.tanggal, ownerId])
 
+  useEffect(() => {
+    if (!focusNoteFor) return
+    noteInputRefs.current.get(focusNoteFor)?.focus()
+    setFocusNoteFor(null)
+  }, [focusNoteFor, siswaList])
+
   const closeBlock = () => {
+    const missing = siswaList.filter(isAttendanceNoteMissing).length
+    if (missing > 0 && !window.confirm(
+      `${missing} siswa Sakit/Izin belum ada catatannya. Absensi kelas ini belum tersinkron sampai catatan diisi (data tetap tersimpan di perangkat). Tetap keluar?`
+    )) return
     activeAttendanceKeyRef.current = null
     setActiveBlock(null); setSiswaList([]); setHasChanges(false); setPesan(null)
   }
@@ -319,6 +334,7 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
 
   const setStatus = (siswaId: string, status: SiswaAbsensi['status']) => {
     updateAttendance(prev => prev.map(s => s.siswa_id === siswaId ? { ...s, status } : s))
+    if (attendanceNoteRequired(status)) setFocusNoteFor(siswaId)
   }
 
   const setCatatan = (siswaId: string, catatan: string) => {
@@ -353,6 +369,7 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
   if (activeBlock) {
     const hadir = counts.HADIR || 0
     const tidakHadir = siswaList.length - hadir
+    const missingNoteCount = siswaList.filter(isAttendanceNoteMissing).length
     return (
       <div className="space-y-2 pb-28 md:pb-20">
         {/* Header */}
@@ -407,7 +424,9 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
         {!isLoadingSiswa && siswaList.map((s, idx) => {
           const ui = STATUS_UI[s.status]
           const Icon = ui.icon
-          const noteOpen = expandedNote === s.siswa_id
+          const noteRequired = attendanceNoteRequired(s.status)
+          const noteMissing = isAttendanceNoteMissing(s)
+          const noteOpen = noteRequired || expandedNote === s.siswa_id
 
           return (
             <div key={s.siswa_id} className={`rounded-lg border ${ui.border} ${ui.bg} overflow-hidden transition-colors`}>
@@ -446,8 +465,11 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
 
                 {/* Note toggle */}
                 <button
-                  onClick={() => setExpandedNote(noteOpen ? null : s.siswa_id)}
-                  className={`p-1.5 rounded-md shrink-0 ${s.catatan ? 'text-amber-500' : 'text-slate-300'} hover:bg-white dark:hover:bg-slate-900/50`}
+                  onClick={() => noteRequired
+                    ? setFocusNoteFor(s.siswa_id)
+                    : setExpandedNote(expandedNote === s.siswa_id ? null : s.siswa_id)}
+                  aria-label="Catatan"
+                  className={`p-1.5 rounded-md shrink-0 ${noteMissing ? 'text-red-500' : s.catatan ? 'text-amber-500' : 'text-slate-300'} hover:bg-white dark:hover:bg-slate-900/50`}
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
                 </button>
@@ -474,12 +496,27 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
               {noteOpen && (
                 <div className="px-3 py-2 border-t border-white/60">
                   <input
+                    ref={el => {
+                      if (el) noteInputRefs.current.set(s.siswa_id, el)
+                      else noteInputRefs.current.delete(s.siswa_id)
+                    }}
                     type="text"
                     value={s.catatan}
                     onChange={e => setCatatan(s.siswa_id, e.target.value)}
-                    placeholder="Catatan (opsional)..."
-                    className="w-full text-xs bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 placeholder:text-slate-400 focus:outline-none focus:border-slate-400"
+                    required={noteRequired}
+                    aria-invalid={noteMissing}
+                    placeholder={noteRequired
+                      ? `Wajib: alasan ${s.status === 'SAKIT' ? 'sakit' : 'izin'} (mis. demam, acara keluarga)...`
+                      : 'Catatan (opsional)...'}
+                    className={`w-full text-xs bg-white dark:bg-slate-900/70 border rounded-md px-2.5 py-1.5 placeholder:text-slate-400 focus:outline-none ${noteMissing
+                      ? 'border-red-300 focus:border-red-500 dark:border-red-800'
+                      : 'border-slate-200 dark:border-slate-800 focus:border-slate-400'}`}
                   />
+                  {noteMissing && (
+                    <p className="mt-1 text-[10px] text-red-600 dark:text-red-400">
+                      Catatan wajib diisi untuk siswa {s.status === 'SAKIT' ? 'Sakit' : 'Izin'}. Absensi kelas ini belum tersinkron sampai catatan diisi.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -491,14 +528,18 @@ function AbsensiInputPanel({ initialData, ownerId }: Props) {
           <div className="fixed bottom-16 left-0 right-0 z-20 p-3 bg-gradient-to-t from-white via-white dark:from-slate-900 dark:via-slate-900 to-transparent pointer-events-none md:bottom-0">
             <div className="max-w-lg mx-auto pointer-events-auto">
               <div className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-xs font-semibold shadow-lg ${
-                !isOnline
+                missingNoteCount > 0
+                  ? 'border-red-200 bg-red-50 text-red-700 shadow-red-100 dark:border-red-900 dark:bg-red-950 dark:text-red-300'
+                  : !isOnline
                   ? 'border-amber-200 bg-amber-50 text-amber-700 shadow-amber-100 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300'
                   : hasChanges || pendingCount > 0 || isSyncing
                     ? 'border-blue-200 bg-blue-50 text-blue-700 shadow-blue-100 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300'
                     : 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-emerald-100 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300'
               }`}>
-                {!isOnline ? <WifiOff className="h-4 w-4" /> : isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : hasChanges || pendingCount > 0 ? <CloudUpload className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-                {!isOnline
+                {missingNoteCount > 0 ? <MessageSquare className="h-4 w-4" /> : !isOnline ? <WifiOff className="h-4 w-4" /> : isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : hasChanges || pendingCount > 0 ? <CloudUpload className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+                {missingNoteCount > 0
+                  ? `${missingNoteCount} catatan Sakit/Izin belum diisi · belum tersinkron`
+                  : !isOnline
                   ? 'Tersimpan di perangkat · menunggu koneksi'
                   : isSyncing
                     ? 'Menyinkronkan ke database...'
