@@ -160,6 +160,13 @@ function izinKeluarOverlapsBlock(row: { waktu_keluar: string; waktu_kembali?: st
   return keluarTime < blockEnd && kembaliTime > blockStart
 }
 
+/** Izin keluar komplek yang rentang tanggalnya mencakup `tanggal` (tanpa melihat jam KBM). */
+function izinKeluarTouchesDate(row: { waktu_keluar: string; waktu_kembali?: string | null }, tanggal: string) {
+  const keluarDate = parseDatePart(row.waktu_keluar)
+  const kembaliDate = parseDatePart(row.waktu_kembali) || tanggal
+  return Boolean(keluarDate) && keluarDate! <= tanggal && kembaliDate >= tanggal
+}
+
 function formatIzinKeterangan(row: { alasan?: string | null; keterangan?: string | null; pelapor_nama?: string | null; jam_pelajaran?: unknown }) {
   const parts = ['Perizinan']
   if (row.alasan) parts.push(`- ${row.alasan}`)
@@ -633,9 +640,14 @@ export async function getFinalAttendanceForClass(
       )
       // Catatan modul Perizinan Siswa menentukan status harian dan mengalahkan catatan
       // guru mapel pada hari tersebut: izin dihitung Hadir, sakit tetap Sakit.
-      const studentPermissionStatus = resolveStudentPermissionDailyStatus(
-        Array.from(permissionBlockStatusById.values()),
-      )
+      // Berlaku untuk SETIAP catatan perizinan di hari itu (izin tidak masuk kelas
+      // jam berapa pun, termasuk izin kepentingan sekolah, dan izin keluar komplek
+      // yang mencakup tanggal itu), tidak hanya yang bertepatan dengan blok KBM.
+      const dayPermissionStatuses: StudentPermissionStatus[] = [
+        ...izinKelasRows.map(row => studentPermissionStatusFromReason(row.alasan)),
+        ...(izinKeluarRows.some(row => izinKeluarTouchesDate(row, tanggal)) ? ['IZIN' as const] : []),
+      ]
+      const studentPermissionStatus = resolveStudentPermissionDailyStatus(dayPermissionStatuses)
       const submittedStatuses = blockStatuses
         .filter(block => block.submitted)
         .map(block => {
@@ -684,7 +696,9 @@ export async function getFinalAttendanceForClass(
           ? `Koreksi harian menjadi ${effectiveWali.status} disetujui.`
           : `Status ditetapkan wali kelas menjadi ${effectiveWali.status}.`
       } else if (studentPermissionStatus) {
-        const scope = fullDayStudentPermission ? 'seluruh blok KBM' : 'sebagian blok KBM'
+        const scope = fullDayStudentPermission
+          ? 'seluruh blok KBM'
+          : permissionBlockIds.size > 0 ? 'sebagian blok KBM' : 'di luar blok KBM'
         statusReason = studentPermissionStatus === 'SAKIT'
           ? `Tercatat sakit di modul Perizinan Siswa (${scope}); status harian Sakit.`
           : `Tercatat izin di modul Perizinan Siswa (${scope}); izin resmi dihitung Hadir.`
