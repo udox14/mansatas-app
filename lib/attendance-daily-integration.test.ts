@@ -684,6 +684,15 @@ describe('daily attendance from real source rows', () => {
     setTime('2026-10-03T00:00:00Z')
     expect(await snapshot()).toMatchObject({ status_akhir: 'HADIR', sumber_status: 'perizinan_siswa' })
   })
+  it('exit permission inside a multi-week range makes that day Hadir in the range recap', async () => {
+    raw('IZIN'); raw('IZIN','language')
+    sqlite.prepare('INSERT INTO izin_keluar_komplek VALUES (?,?,?,?,?)')
+      .run('s','Pulang', `${date}T08:30:00+07:00`,`${date}T10:00:00+07:00`,'teacher')
+    setTime('2026-10-20T00:00:00Z')
+    const data = await getFinalAttendanceForClass(runtime.db, 'class', '2026-09-01', '2026-10-16')
+    expect(data?.statusByStudent.get('s')?.find(day => day.tanggal === date))
+      .toMatchObject({ status_akhir: 'HADIR', sumber_status: 'perizinan_siswa' })
+  })
   it('exit permission on another date does not affect the day', async () => {
     raw('IZIN'); raw('IZIN','language')
     sqlite.prepare('INSERT INTO izin_keluar_komplek VALUES (?,?,?,?,?)')

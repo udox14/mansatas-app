@@ -380,7 +380,7 @@ export async function getFinalAttendanceForClass(
         AND substr(ik.waktu_keluar, 1, 10) <= ?
         AND (ik.waktu_kembali IS NULL OR substr(ik.waktu_kembali, 1, 10) >= ?)
         ${studentSql('ik.siswa_id')}
-    `).bind(...currentClassBinds, startDate, endDate, ...(selectedIds || [])).all<any>(),
+    `).bind(...currentClassBinds, endDate, startDate, ...(selectedIds || [])).all<any>(),
     db.prepare(`
       SELECT asg.tanggal, asg.penugasan_id, asg.diinput_oleh, input_user.nama_lengkap as guru_nama
       FROM penugasan_mengajar pm
