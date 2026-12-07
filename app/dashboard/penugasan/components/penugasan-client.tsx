@@ -17,6 +17,7 @@ import {
 } from '../actions'
 import type { JadwalBlock, DelegasiMasuk, UserOption } from '../actions'
 import type { SlotJam } from '@/app/dashboard/settings/types'
+import { attendanceNoteRequired, isAttendanceNoteMissing } from '@/lib/attendance-status'
 
 // ============================================================
 // PROPS
@@ -626,7 +627,17 @@ function TugasMasukItem({
     setSiswaList(prev => prev.map(s => s.siswa_id === siswaId ? { ...s, status } : s))
   }
 
+  function updateSiswaCatatan(siswaId: string, catatan: string) {
+    setSiswaList(prev => prev.map(s => s.siswa_id === siswaId ? { ...s, catatan } : s))
+  }
+
+  const missingNoteCount = siswaList.filter(isAttendanceNoteMissing).length
+
   async function handleSimpanAbsensi() {
+    if (missingNoteCount > 0) {
+      onError(`${missingNoteCount} siswa Sakit/Izin belum ada catatannya. Isi catatan dulu sebelum menyimpan.`)
+      return
+    }
     setIsSaving(true)
     const result = await simpanAbsensiDelegasi(
       item.delegasi_kelas_id,
@@ -708,8 +719,12 @@ function TugasMasukItem({
 
               {/* Siswa List */}
               <div className="border rounded-lg divide-y max-h-[50vh] overflow-y-auto">
-                {siswaList.map(siswa => (
-	                  <div key={siswa.siswa_id} className="px-2.5 py-2 flex items-center gap-2">
+                {siswaList.map(siswa => {
+                  const noteRequired = attendanceNoteRequired(siswa.status)
+                  const noteMissing = isAttendanceNoteMissing(siswa)
+                  return (
+                  <div key={siswa.siswa_id} className="px-2.5 py-2">
+	                  <div className="flex items-center gap-2">
 	                    <div className="flex-1 min-w-0">
 	                      <p className="text-xs font-medium truncate">{siswa.nama_lengkap}</p>
                         <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -724,7 +739,7 @@ function TugasMasukItem({
                               Izin: {siswa.alasan_izin}
                             </span>
                           )}
-                          {siswa.catatan && !siswa.keterangan_wali_kelas && (
+                          {siswa.catatan && !siswa.keterangan_wali_kelas && !noteRequired && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
                               {siswa.catatan}
                             </span>
@@ -750,14 +765,35 @@ function TugasMasukItem({
                       ))}
                     </div>
                   </div>
-                ))}
+                  {noteRequired && (
+                    <div className="mt-1.5">
+                      <input
+                        type="text"
+                        value={siswa.catatan}
+                        onChange={e => updateSiswaCatatan(siswa.siswa_id, e.target.value)}
+                        required
+                        aria-invalid={noteMissing}
+                        aria-label={`Catatan ${siswa.status === 'SAKIT' ? 'sakit' : 'izin'} ${siswa.nama_lengkap}`}
+                        placeholder={`Wajib: alasan ${siswa.status === 'SAKIT' ? 'sakit' : 'izin'}...`}
+                        className={`w-full text-xs bg-white border rounded-md px-2.5 py-1.5 placeholder:text-gray-400 focus:outline-none ${noteMissing ? 'border-red-300 focus:border-red-500' : 'border-gray-200 focus:border-gray-400'}`}
+                      />
+                      {noteMissing && <p className="mt-0.5 text-[10px] text-red-600">Catatan wajib diisi.</p>}
+                    </div>
+                  )}
+                  </div>
+                  )
+                })}
               </div>
+
+              {missingNoteCount > 0 && (
+                <p className="text-[11px] text-red-600">{missingNoteCount} siswa Sakit/Izin belum ada catatannya.</p>
+              )}
 
               {/* Simpan */}
               <Button
                 className="w-full h-10 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700"
                 onClick={handleSimpanAbsensi}
-                disabled={isSaving}
+                disabled={isSaving || missingNoteCount > 0}
               >
                 {isSaving ? (
                   <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Menyimpan...</>
