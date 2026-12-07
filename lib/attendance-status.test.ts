@@ -105,6 +105,15 @@ describe('resolveFinalAttendanceStatus', () => {
     })
   })
 
+  it.each([
+    ['IZIN', 'ALFA', 'HADIR'], ['IZIN', 'IZIN', 'HADIR'], ['SAKIT', 'HADIR', 'SAKIT'], ['SAKIT', 'IZIN', 'SAKIT'],
+  ] as const)('Perizinan Siswa %s mengalahkan keputusan wali %s → %s', (permission, waliStatus, expected) => {
+    expect(resolveFinalAttendanceStatus({ teacherStatus: 'IZIN', waliStatus, studentPermissionStatus: permission })).toEqual({
+      status: expected,
+      source: 'perizinan_siswa',
+    })
+  })
+
   it('menetapkan status sakit dari Perizinan Siswa', () => {
     expect(resolveFinalAttendanceStatus({ teacherStatus: 'BELUM_ADA_DATA', studentPermissionStatus: 'SAKIT' })).toEqual({
       status: 'SAKIT',

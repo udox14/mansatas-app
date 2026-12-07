@@ -691,10 +691,6 @@ export async function getFinalAttendanceForClass(
         statusReason = guruState.reason
       } else if (izinSekolahSehariPenuh) {
         statusReason = 'Izin kepentingan sekolah mencakup seluruh blok KBM dan dihitung hadir.'
-      } else if (effectiveWali) {
-        statusReason = effectiveWali.approvalId
-          ? `Koreksi harian menjadi ${effectiveWali.status} disetujui.`
-          : `Status ditetapkan wali kelas menjadi ${effectiveWali.status}.`
       } else if (studentPermissionStatus) {
         const scope = fullDayStudentPermission
           ? 'seluruh blok KBM'
@@ -702,6 +698,11 @@ export async function getFinalAttendanceForClass(
         statusReason = studentPermissionStatus === 'SAKIT'
           ? `Tercatat sakit di modul Perizinan Siswa (${scope}); status harian Sakit.`
           : `Tercatat izin di modul Perizinan Siswa (${scope}); izin resmi dihitung Hadir.`
+        if (effectiveWali) statusReason += ` Keputusan wali kelas (${effectiveWali.status}) tidak dipakai karena Perizinan Siswa diprioritaskan.`
+      } else if (effectiveWali) {
+        statusReason = effectiveWali.approvalId
+          ? `Koreksi harian menjadi ${effectiveWali.status} disetujui.`
+          : `Status ditetapkan wali kelas menjadi ${effectiveWali.status}.`
       }
 
       const submittedBlok = blockStatuses.filter(block => block.submitted).length

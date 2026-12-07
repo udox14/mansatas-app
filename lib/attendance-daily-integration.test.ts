@@ -1016,6 +1016,17 @@ describe('teacher note print follows Perizinan over a semester range', () => {
     const result = await printedNotes()
     expect(result.data).toEqual([])
   })
+  it('hides teacher Izin even when the wali kelas also decided Izin that day', async () => {
+    raw('IZIN'); raw('IZIN','language')
+    sqlite.prepare('INSERT INTO keterangan_absensi_wali_kelas (siswa_id,tanggal,status,keterangan) VALUES (?,?,?,NULL)').run('s',date,'IZIN')
+    sqlite.prepare('INSERT INTO izin_tidak_masuk_kelas VALUES (?,?,?,?,?,?,?)')
+      .run('s',date,'BIMBINGAN LOMBA','Persiapan KKRI','[1,2]','teacher','2026-10-02T00:00:00Z')
+    const result = await printedNotes()
+    expect(result.data).toEqual([])
+    const day = (await getFinalAttendanceForClass(runtime.db, 'class', date, date))?.statusByStudent.get('s')?.[0]
+    expect(day).toMatchObject({ status_akhir: 'HADIR', sumber_status: 'perizinan_siswa' })
+    expect(day?.status_reason).toContain('Perizinan Siswa diprioritaskan')
+  })
   it('still prints teacher Izin when there is no Perizinan that day', async () => {
     raw('IZIN')
     const result = await printedNotes()
