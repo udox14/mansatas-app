@@ -11,6 +11,7 @@ import { emitConfiguredNotification, prepareAttendanceNotificationWork, flushAtt
 import { ensureSchemaOnce } from '@/lib/schema-guard'
 import { invalidateAttendanceCache } from '@/lib/attendance-cache'
 import { readTeacherPeriods } from '@/lib/teacher-leave-period'
+import { attendanceNoteMissingMessage, isAttendanceNoteMissing } from '@/lib/attendance-status'
 import type { PolaJam, SlotJam } from '@/app/dashboard/settings/types'
 import {
   getKalenderDateStatus,
@@ -732,6 +733,7 @@ export async function loadSiswaDelegasi(
         catatan = ab.catatan
       } else if (adaIzin) {
         status = 'IZIN'
+        catatan = izinMap.get(s.id) || ''
       } else {
         status = 'HADIR'
       }
@@ -785,6 +787,9 @@ export async function simpanAbsensiDelegasi(
   if (dtk.absen_selesai && dtk.pelaksana_user_id && dtk.pelaksana_user_id !== user.id) {
     return { error: 'Tugas ini sudah dilaksanakan guru piket lain.' }
   }
+
+  const missingNotes = dataAbsen.filter(isAttendanceNoteMissing).length
+  if (missingNotes > 0) return { error: attendanceNoteMissingMessage(missingNotes) }
 
   // Sparse: only save non-HADIR
   await ensureSchemaOnce('absensi-sesi-guru-index', () => ensureAbsensiSessionTable(db))

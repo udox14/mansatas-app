@@ -107,6 +107,19 @@ describe('attendance without WhatsApp', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM absensi_siswa').get()?.n).toBe(0)
   })
 
+  it('rejects delegated SAKIT without a note before writing anything', async () => {
+    const result = await simpanAbsensiDelegasi('delegation-class', 'assignment', '2026-10-01', 1, 2, [{ siswa_id: 's', status: 'SAKIT', catatan: '' }])
+    expect(result.error).toMatch(/Catatan wajib diisi/)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM absensi_siswa').get()?.n).toBe(0)
+    expect(db.prepare('SELECT absen_selesai FROM delegasi_tugas_kelas').get()?.absen_selesai).toBe(0)
+  })
+
+  it('saves delegated IZIN when the note is filled', async () => {
+    const result = await simpanAbsensiDelegasi('delegation-class', 'assignment', '2026-10-01', 1, 2, [{ siswa_id: 's', status: 'IZIN', catatan: 'Lomba pidato' }])
+    expect(result.error).toBeUndefined()
+    expect(db.prepare('SELECT status, catatan FROM absensi_siswa').get()).toMatchObject({ status: 'IZIN', catatan: 'Lomba pidato' })
+  })
+
   it.each(['SAKIT', 'IZIN'])('saves %s when the teacher writes a note', async status => {
     const result = await simpanAbsensi('assignment', '2026-10-01', '07:00', '08:00', 1, 2, 2, [{ siswa_id: 's', status, catatan: 'Demam sejak pagi' }])
     expect(result.error).toBeUndefined()
