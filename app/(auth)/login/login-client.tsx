@@ -38,7 +38,7 @@ export default function LoginClient() {
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
       <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(to_right,#e2e8f0_1px,transparent_1px),linear-gradient(to_bottom,#e2e8f0_1px,transparent_1px)] bg-[size:40px_40px] opacity-50" />
-      <div className="pointer-events-none fixed inset-0 bg-gradient-to-br from-emerald-50/60 via-transparent to-slate-100/80" />
+      <div className="pointer-events-none fixed inset-0 bg-gradient-to-br from-teal-50/60 via-transparent to-slate-100/80" />
 
       <div className="relative w-full max-w-[360px]">
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-6">
@@ -66,7 +66,7 @@ export default function LoginClient() {
               <div className="relative">
                 <Mail className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                 <input id="email" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={email} onChange={e => setEmail(e.target.value)}
-                  className="w-full h-9 pl-8 pr-3 rounded-md border border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 focus:bg-white transition-colors"
+                  className="w-full h-10 pl-8 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:bg-white transition-colors"
                   placeholder="nama@man1tasikmalaya.sch.id" />
               </div>
             </div>
@@ -76,9 +76,9 @@ export default function LoginClient() {
               <div className="relative">
                 <Lock className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                 <input id="password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}
-                  className="w-full h-9 pl-8 pr-9 rounded-md border border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 focus:bg-white transition-colors"
+                  className="w-full h-10 pl-8 pr-9 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:bg-white transition-colors"
                   placeholder="••••••••" />
-                <button type="button" onClick={() => setShowPassword(!showPassword)}
+                <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors">
                   {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
@@ -92,17 +92,17 @@ export default function LoginClient() {
                   type="checkbox"
                   checked={rememberMe}
                   onChange={e => setRememberMe(e.target.checked)}
-                  className="h-3 w-3 rounded border-slate-300 accent-emerald-600"
+                  className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-700"
                 />
                 <span className="text-[11px] text-slate-500">Ingat saya</span>
               </label>
-              <button type="button" onClick={handleLupaSandi} className="text-[11px] font-semibold text-emerald-600 hover:text-emerald-700 transition-colors">
+              <button type="button" onClick={handleLupaSandi} className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 transition-colors">
                 Lupa sandi?
               </button>
             </div>
 
             <button type="submit" disabled={pending}
-              className="w-full h-9 flex items-center justify-center gap-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+              className="w-full h-10 flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
               {pending
                 ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Memproses...</>
                 : <>Masuk Sistem <ArrowRight className="h-3.5 w-3.5" /></>
@@ -112,15 +112,15 @@ export default function LoginClient() {
 
           <div className="mt-4 pt-3 border-t border-slate-100 space-y-2 text-center">
             <div className="flex items-center justify-center gap-1.5 text-[10px] text-slate-400">
-              <ShieldCheck className="h-3 w-3 text-emerald-500" /> Akses khusus pegawai MAN 1 Tasikmalaya
+              <ShieldCheck className="h-3 w-3 text-teal-600" /> Akses khusus pegawai MAN 1 Tasikmalaya
             </div>
-            <Link href="/" prefetch={false} className="inline-flex text-[11px] font-semibold text-slate-500 transition-colors hover:text-emerald-700">
+            <Link href="/" prefetch={false} className="inline-flex text-[11px] font-semibold text-slate-500 transition-colors hover:text-teal-700">
               Kembali
             </Link>
             <div className="flex items-center justify-center gap-3 text-[10px] text-slate-400">
-              <Link href="/privacy" prefetch={false} className="hover:text-emerald-700">Kebijakan Privasi</Link>
+              <Link href="/privacy" prefetch={false} className="hover:text-teal-700">Kebijakan Privasi</Link>
               <span aria-hidden="true">•</span>
-              <Link href="/data-deletion" prefetch={false} className="hover:text-emerald-700">Penghapusan Data</Link>
+              <Link href="/data-deletion" prefetch={false} className="hover:text-teal-700">Penghapusan Data</Link>
             </div>
           </div>
         </div>

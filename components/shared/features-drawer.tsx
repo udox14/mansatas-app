@@ -221,7 +221,7 @@ export default function FeaturesDrawer() {
       <SheetTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 text-teal-800 transition-colors hover:text-teal-955"
+          className="inline-flex items-center gap-1 text-teal-800 transition-colors hover:text-teal-950"
         >
           <span>Lihat Detail Layanan</span>
           <ChevronRight className="h-3.5 w-3.5" />

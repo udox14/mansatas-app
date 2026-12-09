@@ -55,6 +55,9 @@ export default async function LandingPage() {
           background-image: radial-gradient(rgba(13, 148, 136, 0.06) 1.5px, transparent 1.5px);
           background-size: 24px 24px;
         }
+        @media (prefers-reduced-motion: reduce) {
+          .animate-float, .animate-blob-1, .animate-blob-2, .animate-ping { animation: none; }
+        }
       `}} />
 
       {/* Decorative Dot Grid Overlay */}
@@ -87,7 +90,7 @@ export default async function LandingPage() {
                 />
               </div>
               <div className="space-y-0.5 sm:space-y-1">
-                <h2 className="text-xs sm:text-sm font-black tracking-[0.2em] text-teal-955 uppercase">
+                <h2 className="text-xs sm:text-sm font-black tracking-[0.2em] text-teal-950 uppercase">
                   MAN 1 TASIKMALAYA
                 </h2>
                 <p className="text-[10px] sm:text-xs font-semibold text-slate-500 tracking-wide">
@@ -131,7 +134,7 @@ export default async function LandingPage() {
                     prefetch={false}
                     className="inline-flex h-12 w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-teal-700 px-6 text-sm font-extrabold text-white shadow-md shadow-teal-700/20 hover:bg-teal-800 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200"
                   >
-                    <LogIn className="h-4.5 w-4.5" />
+                    <LogIn className="h-[18px] w-[18px]" />
                     <span>Login Pegawai</span>
                     <ArrowRight className="h-4 w-4" />
                   </Link>
@@ -140,11 +143,11 @@ export default async function LandingPage() {
                   <Link
                     href="/portal-ortu/login"
                     prefetch={false}
-                    className="inline-flex h-12 w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-white border border-teal-200 px-6 text-sm font-extrabold text-teal-955 shadow-sm hover:bg-teal-50/50 hover:border-teal-400 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200"
+                    className="inline-flex h-12 w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-white border border-teal-200 px-6 text-sm font-extrabold text-teal-950 shadow-sm hover:bg-teal-50/50 hover:border-teal-400 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200"
                   >
-                    <UsersRound className="h-4.5 w-4.5 text-teal-700" />
+                    <UsersRound className="h-[18px] w-[18px] text-teal-700" />
                     <span>Login Orang Tua</span>
-                    <ArrowRight className="h-4 w-4 text-teal-505" />
+                    <ArrowRight className="h-4 w-4 text-teal-500" />
                   </Link>
                 </>
               )}

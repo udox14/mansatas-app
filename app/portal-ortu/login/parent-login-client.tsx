@@ -86,6 +86,9 @@ export default function ParentLoginClient({
           background-image: radial-gradient(rgba(13, 148, 136, 0.06) 1.5px, transparent 1.5px);
           background-size: 24px 24px;
         }
+        @media (prefers-reduced-motion: reduce) {
+          .animate-blob-1, .animate-blob-2 { animation: none; }
+        }
       `}} />
 
       {/* Decorative Dot Grid Overlay */}
@@ -111,7 +114,7 @@ export default function ParentLoginClient({
                 </span>
               </span>
             </Link>
-            <span className="shrink-0 rounded-lg border border-teal-150 bg-teal-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-teal-800">
+            <span className="shrink-0 rounded-lg border border-teal-100 bg-teal-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-teal-800">
               Login Wali
             </span>
           </div>

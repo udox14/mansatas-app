@@ -5,6 +5,7 @@ import { GlobalAlertProvider } from '@/components/ui/global-alert'
 import { MobileRuntime } from '@/components/native/mobile-runtime'
 import { headers } from 'next/headers'
 import { getSystemSettingBoolean, SYSTEM_SETTING_KEYS } from '@/lib/system-settings'
+import { AppSplash, SPLASH_DISMISS_SCRIPT, SPLASH_HEAD_SCRIPT } from '@/components/brand/app-splash'
 
 export const metadata: Metadata = {
   title: "MANSATAS App",
@@ -63,6 +64,8 @@ export default async function RootLayout({
             __html: `(function(){try{var d=localStorage.getItem('mansatas_dark');if(d==='true')document.documentElement.classList.add('dark')}catch(e){}})()`,
           }}
         />
+        {/* Splash: tandai <html> sebelum <body> dirender agar splash langsung tampil (sekali per sesi) */}
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: SPLASH_HEAD_SCRIPT }} />
         {/* PWA: Apple touch icon */}
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         {/* PWA: Register service worker */}
@@ -114,6 +117,8 @@ export default async function RootLayout({
         />
       </head>
       <body style={{ fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" }}>
+        <AppSplash />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: SPLASH_DISMISS_SCRIPT }} />
         <GlobalAlertProvider />
         <MobileRuntime
           androidPlayStoreRequired={androidPlayStoreRequired}
