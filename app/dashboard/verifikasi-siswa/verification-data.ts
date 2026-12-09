@@ -16,6 +16,7 @@ import {
   academicYearDates,
   attendanceIndicator,
   attendancePercentage,
+  attendancePresentDays,
   disciplineIndicator,
   disciplineThresholdsFromSanksi,
   parseVerificationThresholds,
@@ -65,6 +66,10 @@ export type VerificationQueueData = {
 }
 export type InsightMetric = { label: string; value: string; hint?: string }
 export type InsightTable = { title: string; headers: string[]; rows: string[][] }
+export type InsightRankingItem = { label: string; value: number; display: string; warn?: boolean }
+export type InsightChart =
+  | { kind: 'bar'; title: string; data: Array<Record<string, string | number>>; keys: string[]; stacked?: boolean }
+  | { kind: 'ranking'; title: string; items: InsightRankingItem[]; max?: number }
 export type InsightSection = {
   id: string
   title: string
@@ -72,8 +77,10 @@ export type InsightSection = {
   indicator?: DomainIndicator
   /** Bagian informasi: ditampilkan, tetapi tidak memengaruhi status kondisi. */
   informational?: boolean
+  /** Penjelasan aturan perhitungan; hanya ditampilkan di rincian. */
+  note?: string
   metrics: InsightMetric[]
-  chart?: { kind: 'bar' | 'donut'; data: Array<Record<string, string | number>>; keys: string[] }
+  chart?: InsightChart
   tables: InsightTable[]
   hasData: boolean
 }
@@ -143,6 +150,12 @@ function dateBetween(year: VerificationYear, column: string) {
 
 function table(title: string, headers: string[], rows: string[][]): InsightTable { return { title, headers, rows } }
 function metric(label: string, value: unknown, hint?: string): InsightMetric { return { label, value: display(value), hint } }
+
+function ranking(title: string, entries: Iterable<[string, number]>, unit: string): InsightChart | undefined {
+  const items = Array.from(entries).filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1])
+    .map(([label, value]) => ({ label, value, display: `${value.toLocaleString('id-ID')} ${unit}` }))
+  return items.length ? { kind: 'ranking', title, items } : undefined
+}
 
 export async function loadVerificationYears(db: D1Database, selectedName?: string): Promise<{ years: VerificationYear[]; selected: VerificationYear | null }> {
   const rows = await safeAll<{ id: string; nama: string; semester: number; is_active: number }>(db,
@@ -413,15 +426,18 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
     },
     {
       id: 'kehadiran', title: 'Kehadiran & Perizinan',
-      description: 'Status akhir per hari setelah KBM — sama dengan rekap absensi: izin dari Perizinan Siswa dihitung Hadir, sakit dihitung Sakit, lalu keputusan wali kelas, lalu catatan guru. Hari tanpa status akhir belum dihitung.',
+      description: 'Status akhir harian setelah KBM, sama dengan rekap absensi.',
+      note: 'Urutan penentu status harian: Perizinan Siswa (izin dihitung Hadir, sakit dihitung Sakit), lalu keputusan wali kelas, lalu catatan guru. Hari yang belum berstatus akhir belum dihitung.',
       indicator: attendanceIndicatorItem,
       metrics: [
-        metric('Kehadiran', percent(attendancePercentage(att, catalog.settings.attendanceFormula))),
-        metric('Hari terekap', att.finalCount, att.belumFinal ? `${att.belumFinal} hari belum berstatus akhir` : undefined),
-        metric('Hadir / Sakit / Izin / Alfa', `${att.hadir} / ${att.sakit} / ${att.izin} / ${att.alfa}`),
+        metric('Kehadiran', percent(attendancePercentage(att, catalog.settings.attendanceFormula)), `${attendancePresentDays(att, catalog.settings.attendanceFormula)} dari ${att.finalCount} hari`),
+        metric('Sakit / Izin / Alfa', `${att.sakit} / ${att.izin} / ${att.alfa}`, 'hari'),
         metric('Ditetapkan Perizinan', `${att.viaPerizinan} hari`),
+        metric('Belum berstatus akhir', `${att.belumFinal} hari`, att.belumFinal ? 'belum dihitung' : undefined),
       ],
-      chart: { kind: 'bar', data: att.monthly.map(row => ({ name: monthLabel(row.bulan), Hadir: row.hadir, Sakit: row.sakit, Izin: row.izin, Alfa: row.alfa })), keys: ['Hadir', 'Sakit', 'Izin', 'Alfa'] },
+      chart: att.monthly.some(row => row.sakit + row.izin + row.alfa > 0)
+        ? { kind: 'bar', stacked: true, title: 'Hari tidak hadir per bulan', data: att.monthly.map(row => ({ name: monthLabel(row.bulan), Sakit: row.sakit, Izin: row.izin, Alfa: row.alfa })), keys: ['Sakit', 'Izin', 'Alfa'] }
+        : undefined,
       tables: [
         table('Rekap per Bulan', ['Bulan', 'Hadir', 'Sakit', 'Izin', 'Alfa', 'Kehadiran'], att.monthly.map(row => {
           const finalCount = row.hadir + row.sakit + row.izin + row.alfa
@@ -443,10 +459,11 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
       hasData: att.finalCount > 0 || att.belumFinal > 0 || permits.length > 0 || exits.length > 0,
     },
     {
-      id: 'kedisiplinan', title: 'Kedisiplinan', description: 'Pelanggaran yang sudah dipublikasikan pada tahun ajaran ini serta Surat Peringatan. Ambang mengikuti Pengaturan Sanksi.',
+      id: 'kedisiplinan', title: 'Kedisiplinan', description: 'Pelanggaran terpublikasi dan Surat Peringatan pada tahun ajaran ini.',
+      note: 'Hanya pelanggaran yang sudah dipublikasikan, dengan poin saat dicatat. Ambang mengikuti Pengaturan Sanksi.',
       indicator: disciplineIndicatorItem,
       metrics: [metric('Total poin', signals.disciplinePoints), metric('Kasus', signals.discipline.length), metric('SP tertinggi', signals.highestSp ? `SP${signals.highestSp}` : 'Tidak ada'), metric('Kategori', disciplineCategoryMap.size)],
-      chart: { kind: 'donut', data: Array.from(disciplineCategoryMap).map(([name, value]) => ({ name, Poin: value })), keys: ['Poin'] },
+      chart: ranking('Poin per kategori', disciplineCategoryMap, 'poin'),
       tables: [
         table('Pelanggaran', ['Tanggal', 'Kategori', 'Pelanggaran', 'Poin'], signals.discipline.map(row => [dateId(row.tanggal), display(row.kategori), display(row.nama_pelanggaran), String(row.poin)])),
         table('Surat Peringatan', ['Tanggal', 'Tingkat', 'Poin saat terbit'], signals.warningLetters.map(row => [dateId(row.tanggal_sp), display(row.level).toUpperCase(), display(row.total_poin)])),
@@ -455,9 +472,10 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
     },
     {
       id: 'bk', title: 'BK & Catatan Internal', informational: true,
-      description: 'Informasi saja — tidak memengaruhi status kondisi. Hanya kategori dan metadata; narasi dan rencana tindak lanjut tidak ditampilkan.',
+      description: 'Layanan BK dan catatan guru. Informasi saja.',
+      note: 'Tidak memengaruhi status kondisi. Hanya kategori dan metadata; narasi dan isi rencana tindak lanjut tidak ditampilkan.',
       metrics: [metric('Layanan BK', bkRecords.length), metric('Ada rencana tindak lanjut', bkWithPlan), metric('Bidang', bkCategoryMap.size), metric('Catatan guru', notes.length)],
-      chart: { kind: 'donut', data: Array.from(bkCategoryMap).map(([name, value]) => ({ name, Jumlah: value })), keys: ['Jumlah'] },
+      chart: ranking('Layanan per bidang', bkCategoryMap, 'layanan'),
       tables: [
         table('Layanan BK', ['Tanggal', 'Bidang', 'Topik', 'Rencana Tindak Lanjut'], bkRecords.map(row => [dateId(row.created_at), display(row.bidang), display(row.topik), asNumber(row.ada_tindak_lanjut) ? 'Ada' : 'Belum ada'])),
         table('Catatan Internal Guru', ['Tanggal', 'Mata Pelajaran', 'Pencatat'], notes.map(row => [dateId(row.created_at), display(row.mapel_nama_snapshot), display(row.pencatat_nama_snapshot)])),
@@ -466,14 +484,19 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
     },
     {
       id: 'akademik', title: 'Akademik', informational: true,
-      description: 'Rapor, nilai harian, TKA, psikotes, dan rencana lanjutan. Informasi saja — tidak memengaruhi status kondisi.',
+      description: 'Rapor, nilai harian, TKA, psikotes, dan rencana lanjutan. Informasi saja.',
       metrics: [
         metric('Rata-rata rapor', rdmSummary.rows.length ? (rdmSummary.rows.reduce((s, r) => s + (r.average || 0), 0) / rdmSummary.rows.length).toLocaleString('id-ID', { maximumFractionDigits: 1 }) : '-'),
         metric('Mapel perlu dicek', `${rdmSummary.problematic}/${rdmSummary.total}`),
         metric('Penilaian harian', dailyGrades.length),
         metric('Minat jurusan', student.minat_jurusan),
       ],
-      chart: { kind: 'bar', data: rdmSummary.rows.map(row => ({ name: row.subject, 'Semester 1': row.semester1 || 0, 'Semester 2': row.semester2 || 0 })), keys: ['Semester 1', 'Semester 2'] },
+      chart: rdmSummary.rows.some(row => row.average !== null) ? {
+        kind: 'ranking', title: 'Rata-rata rapor per mapel (terendah di atas)', max: 100,
+        items: rdmSummary.rows.filter(row => row.average !== null).sort((a, b) => a.average! - b.average!).map(row => ({
+          label: row.subject, value: row.average!, display: row.average!.toLocaleString('id-ID', { maximumFractionDigits: 1 }), warn: row.problematic,
+        })),
+      } : undefined,
       tables: [
         table('Nilai Rapor', ['Mata Pelajaran', 'Semester 1', 'Semester 2', 'Rata-rata', 'Keterangan'], rdmSummary.rows.map(row => [
           row.subject, display(row.semester1), display(row.semester2), row.average === null ? '-' : row.average.toLocaleString('id-ID', { maximumFractionDigits: 1 }), row.reason,
@@ -498,9 +521,9 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
       hasData: rdmSummary.total > 0 || dailyGrades.length > 0 || Boolean(psychology) || tka.length > 0,
     },
     {
-      id: 'program', title: 'Tahfidz & Ekstrakurikuler', informational: true, description: 'Capaian program pendukung. Informasi saja — tidak memengaruhi status kondisi.',
+      id: 'program', title: 'Tahfidz & Ekstrakurikuler', informational: true, description: 'Capaian program pendukung. Informasi saja.',
       metrics: [metric('Juz tercatat', tahfidzMap.size), metric('Total setoran', tahfidzLogs.reduce((s, r) => s + asNumber(r.setoran), 0)), metric('Ekstrakurikuler', extracurricular.length), metric('Rekap absen ekskul', extracurricularAttendance.reduce((s, r) => s + asNumber(r.jumlah), 0))],
-      chart: { kind: 'bar', data: Array.from(tahfidzMap.values()).map(row => ({ name: `Juz ${row.juz}`, Ayat: asNumber(row.ayat), Setoran: asNumber(row.setoran) })), keys: ['Ayat', 'Setoran'] },
+      chart: ranking('Ayat hafalan per juz', Array.from(tahfidzMap.values()).map(row => [`Juz ${row.juz}`, asNumber(row.ayat)] as [string, number]), 'ayat'),
       tables: [
         table('Tahfidz', ['Juz', 'Ayat', 'Setoran', 'Nilai'], Array.from(tahfidzMap.values()).map(row => [
           display(row.juz), String(asNumber(row.ayat)), String(asNumber(row.setoran)), display(tahfidzScores.find(n => String(n.juz) === String(row.juz))?.nilai),
@@ -511,7 +534,8 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
       hasData: tahfidzMap.size > 0 || extracurricular.length > 0,
     },
     {
-      id: 'komunikasi', title: 'Komunikasi & Administrasi', informational: true, description: 'Komunikasi dengan orang tua dan surat terkait, tanpa isi pesan atau lampiran.',
+      id: 'komunikasi', title: 'Komunikasi & Administrasi', informational: true, description: 'Komunikasi dengan orang tua dan surat terkait. Informasi saja.',
+      note: 'Isi pesan dan lampiran tidak ditampilkan.',
       metrics: [metric('Notifikasi', parentNotifications.length), metric('Panggilan orang tua', parentSummons.length), metric('Catatan komunikasi', parentNotes.length), metric('Surat terkait', outgoingLetters.length)],
       tables: [
         table('Notifikasi Orang Tua', ['Tanggal', 'Jenis', 'Status'], parentNotifications.map(row => [dateId(row.created_at), display(row.type), row.is_read ? 'Dibaca' : 'Belum dibaca'])),

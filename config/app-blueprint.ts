@@ -220,6 +220,7 @@ export const APP_MODULES: ModuleItem[] = [
       'Indikator Kedisiplinan dari pelanggaran terpublikasi pada tahun ajaran (poin snapshot) dengan ambang Pengaturan Sanksi: Perhatian ≥ poin SP1 atau SP1 terbit, Kritis ≥ poin SP2 atau SP2/SP3 terbit',
       'BK bersifat informasi (tidak memengaruhi status); hanya bidang, topik, dan ada/tidaknya rencana tindak lanjut yang ditampilkan',
       'Rincian per bagian dalam tabel terpisah per jenis data (rekap per bulan, hari tidak hadir, catatan perizinan, pelanggaran, SP, dll.)',
+      'Tampilan Insight ringkas & mudah dibaca: kartu indikator dengan nilai aktual dan ambang, grafik batang bertumpuk hari tidak hadir (Sakit/Izin/Alfa) per bulan, daftar batang berperingkat untuk poin per kategori, layanan BK per bidang, rata-rata rapor per mapel (terendah di atas, mapel bermasalah ditandai), dan ayat per juz; bagian tanpa data ditampilkan ringkas',
       'Tautan ke Detail Siswa dan Cetak Full Report untuk tahun ajaran yang sama',
     ],
     inputs: ['Status absen harian akhir', 'Pelanggaran terpublikasi & Surat Peringatan', 'Pengaturan Sanksi', 'Ambang & rumus indikator'],
