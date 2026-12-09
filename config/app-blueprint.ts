@@ -221,6 +221,8 @@ export const APP_MODULES: ModuleItem[] = [
       'BK bersifat informasi (tidak memengaruhi status); hanya bidang, topik, dan ada/tidaknya rencana tindak lanjut yang ditampilkan',
       'Rincian per bagian dalam tabel terpisah per jenis data (rekap per bulan, hari tidak hadir, catatan perizinan, pelanggaran, SP, dll.)',
       'Tampilan Insight ringkas & mudah dibaca: kartu indikator dengan nilai aktual dan ambang, grafik batang bertumpuk hari tidak hadir (Sakit/Izin/Alfa) per bulan, daftar batang berperingkat untuk poin per kategori, layanan BK per bidang, rata-rata rapor per mapel (terendah di atas, mapel bermasalah ditandai), dan ayat per juz; bagian tanpa data ditampilkan ringkas',
+      'Hero Insight terang: foto, identitas, pemilih tahun ajaran, dan panel Status kondisi dengan ringkasan per indikator',
+      'Mode Presentasi (desktop): setiap bagian dapat ditampilkan layar penuh dengan huruf & grafik besar beserta tabel rinciannya; tombol Presentasi atau ikon layar penuh per bagian, pindah bagian dengan ← → dan keluar dengan Esc',
       'Tautan ke Detail Siswa dan Cetak Full Report untuk tahun ajaran yang sama',
     ],
     inputs: ['Status absen harian akhir', 'Pelanggaran terpublikasi & Surat Peringatan', 'Pengaturan Sanksi', 'Ambang & rumus indikator'],
