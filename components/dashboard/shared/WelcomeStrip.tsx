@@ -58,7 +58,7 @@ export function WelcomeStrip({ nama, namaDepan, avatarUrl, roleLabel, taAktif, s
         </DropdownMenu>
         </div>
       </div>
-      <div className="relative mx-auto w-full max-w-7xl px-5 pb-6 pt-3 sm:px-6 lg:px-8">
+      <div className="dashboard-hero-content relative mx-auto w-full max-w-7xl px-5 pb-6 pt-3 sm:px-6 lg:px-8">
         <Avatar className="mb-3 h-14 w-14 rounded-[18px] shadow-lg ring-2 ring-white/60 sm:h-16 sm:w-16" aria-label="Foto profil">
           <AvatarImage src={avatarUrl || ''} alt={nama} className="object-cover" />
           <AvatarFallback className="rounded-[18px] bg-emerald-100 text-2xl font-bold text-emerald-800">{namaDepan.charAt(0).toUpperCase() || 'U'}</AvatarFallback>

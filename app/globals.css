@@ -97,7 +97,35 @@ html.splash-leaving .splash-mark { transform: scale(1.06); }
 .page-transition { animation: page-in .28s cubic-bezier(.2, 0, 0, 1) both; }
 @keyframes page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
+/* Animasi masuk beranda dashboard: hero → ikon favorit → widget, navigasi bawah naik.
+   Widget yang datanya menyusul (streaming/Suspense) ikut memudar saat disisipkan. */
+.dashboard-hero-content { animation: dash-rise .5s cubic-bezier(.2, .8, .2, 1) 60ms both; }
+.dashboard-favorites-grid > * { animation: dash-pop .45s cubic-bezier(.34, 1.4, .64, 1) both; animation-delay: calc(160ms + var(--dash-i, 12) * 35ms); }
+.dashboard-favorites-grid > :nth-child(1) { --dash-i: 0; }
+.dashboard-favorites-grid > :nth-child(2) { --dash-i: 1; }
+.dashboard-favorites-grid > :nth-child(3) { --dash-i: 2; }
+.dashboard-favorites-grid > :nth-child(4) { --dash-i: 3; }
+.dashboard-favorites-grid > :nth-child(5) { --dash-i: 4; }
+.dashboard-favorites-grid > :nth-child(6) { --dash-i: 5; }
+.dashboard-favorites-grid > :nth-child(7) { --dash-i: 6; }
+.dashboard-favorites-grid > :nth-child(8) { --dash-i: 7; }
+.dashboard-widgets > div > :not(.animate-pulse) { animation: dash-rise .5s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(380ms + var(--dash-w, 5) * 70ms); }
+.dashboard-widgets > div > :nth-child(1) { --dash-w: 0; }
+.dashboard-widgets > div > :nth-child(2) { --dash-w: 1; }
+.dashboard-widgets > div > :nth-child(3) { --dash-w: 2; }
+.dashboard-widgets > div > :nth-child(4) { --dash-w: 3; }
+.dashboard-widgets > div > :nth-child(5) { --dash-w: 4; }
+.dashboard-bottom-nav { animation: dash-nav-in .5s cubic-bezier(.2, .8, .2, 1) 200ms both; }
+/* Tahan animasi selama splash masih menutupi layar; mulai bersamaan dengan splash memudar. */
+html.splash-active:not(.splash-leaving) :is(.dashboard-hero-content, .dashboard-favorites-grid > *, .dashboard-widgets > div > :not(.animate-pulse), .dashboard-bottom-nav) {
+  animation-play-state: paused;
+}
+@keyframes dash-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes dash-pop { from { opacity: 0; transform: translateY(10px) scale(.9); } to { opacity: 1; transform: none; } }
+@keyframes dash-nav-in { from { transform: translateY(100%); } to { transform: none; } }
+
 @media (prefers-reduced-motion: reduce) {
+  .dashboard-hero-content, .dashboard-favorites-grid > *, .dashboard-widgets > div > :not(.animate-pulse), .dashboard-bottom-nav { animation: none; }
   .splash-mark [data-letter], .splash-mark [data-accent], .splash-mark [data-wordmark-app] {
     animation: none; stroke-dashoffset: 0; fill-opacity: 1; transform: none; opacity: 1;
   }

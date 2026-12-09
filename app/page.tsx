@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import Image from 'next/image'
+import { redirect } from 'next/navigation'
 import { getAppSession } from '@/utils/auth/server'
 import TypingHero from '@/components/shared/typing-hero'
 import FeaturesDrawer from '@/components/shared/features-drawer'
@@ -21,12 +22,10 @@ export const metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function LandingPage() {
+  // Pengguna yang sudah login langsung diarahkan ke ruang kerjanya, tanpa melihat landing.
   const session = await getAppSession()
-  const isStaff = session?.kind === 'staff'
-  const isParent = session?.kind === 'parent'
-  const primaryHref = isParent ? '/portal-ortu' : isStaff ? '/dashboard' : '/login'
-  const primaryLabel = isParent ? 'Buka Portal Orang Tua' : isStaff ? 'Buka Dashboard' : 'Masuk Dashboard'
-  const PrimaryIcon = isParent || isStaff ? LayoutDashboard : LogIn
+  if (session?.kind === 'staff') redirect('/dashboard')
+  if (session?.kind === 'parent') redirect('/portal-ortu')
 
   return (
     <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#fafcfa] text-slate-800 relative flex flex-col justify-between font-sans selection:bg-teal-100 selection:text-teal-900">
@@ -116,18 +115,7 @@ export default async function LandingPage() {
 
             {/* Action Buttons: Clean & Professional */}
             <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 pt-0.5 justify-center lg:justify-start w-full max-w-md mx-auto lg:mx-0">
-              {session ? (
-                <Link
-                  href={primaryHref}
-                  prefetch={false}
-                  className="inline-flex h-12 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-teal-700 px-6 text-sm font-extrabold text-white shadow-md shadow-teal-700/20 hover:bg-teal-800 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200"
-                >
-                  <PrimaryIcon className="h-4 w-4" />
-                  <span>{primaryLabel}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              ) : (
-                <>
+              <>
                   {/* Login Pegawai */}
                   <Link
                     href="/login"
@@ -149,8 +137,7 @@ export default async function LandingPage() {
                     <span>Login Orang Tua</span>
                     <ArrowRight className="h-4 w-4 text-teal-500" />
                   </Link>
-                </>
-              )}
+              </>
             </div>
 
             {/* Android download: secondary to login, visible on every screen size. */}
