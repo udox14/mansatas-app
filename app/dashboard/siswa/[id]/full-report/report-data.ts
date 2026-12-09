@@ -68,6 +68,14 @@ async function safeFirst<T>(db: D1Database, sql: string, binds: unknown[] = []):
   }
 }
 
+// "2 dari 3 bersaudara"; bila jumlah saudara kosong cukup urutan anaknya.
+function siblingOrder(order: unknown, total: unknown): string {
+  const anakKe = text(order, '')
+  const jumlah = text(total, '')
+  if (!anakKe) return '-'
+  return jumlah ? `${anakKe} dari ${jumlah} bersaudara` : anakKe
+}
+
 function text(value: unknown, fallback = '-'): string {
   if (value === null || value === undefined || value === '') return fallback
   return String(value)
@@ -456,7 +464,7 @@ export async function loadFullStudentReport(
         ['NIK', text(student.nik)], ['Nomor Kartu Keluarga', text(student.nomor_kk)],
         ['Tempat, Tanggal Lahir', `${text(student.tempat_lahir)}, ${date(student.tanggal_lahir)}`],
         ['Jenis Kelamin', student.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'],
-        ['Agama', text(student.agama)], ['Anak Ke / Jumlah Saudara', `${text(student.anak_ke)} / ${text(student.jumlah_saudara)}`],
+        ['Agama', text(student.agama)], ['Anak Ke', siblingOrder(student.anak_ke, student.jumlah_saudara)],
         ['Status Anak', text(student.status_anak)], ['Nomor WhatsApp', text(student.nomor_whatsapp)],
         ['Alamat Lengkap', [student.alamat_lengkap, student.rt ? `RT ${student.rt}` : null, student.rw ? `RW ${student.rw}` : null, student.desa_kelurahan, student.kecamatan, student.kabupaten_kota, student.provinsi, student.kode_pos].filter(Boolean).join(', ') || '-'],
       ] },
