@@ -17,7 +17,6 @@ const SECTION_LABELS: Record<FullReportSectionId, string> = {
   kedisiplinan: 'Kedisiplinan',
   bk_catatan: 'BK & Catatan Internal',
   program: 'Tahfidz & Ekstrakurikuler',
-  keuangan: 'Keuangan',
   komunikasi: 'Komunikasi & Administrasi',
 }
 
@@ -51,43 +50,57 @@ function EmptyData() {
   return <div className="report-empty">Tidak ada data pada periode yang dipilih.</div>
 }
 
+// Angka, persen, pecahan ("3/4"), atau tanda kosong — dirata-kanankan agar mudah dibandingkan.
+const NUMERIC_CELL = /^(?:-|[\d.,]+(?:\s*\/\s*[\d.,]+)?\s*%?)$/
+
+function numericColumns(table: ReportSection['tables'][number]) {
+  return table.headers.map((_, column) => {
+    const values = table.rows.map(row => String(row[column] ?? '').trim()).filter(value => value && value !== '-')
+    return values.length > 0 && values.every(value => NUMERIC_CELL.test(value))
+  })
+}
+
+function ReportTableView({ table }: { table: ReportSection['tables'][number] }) {
+  const numeric = numericColumns(table)
+  // Tabel pendek dijaga utuh dalam satu halaman; tabel panjang boleh terpotong dengan header berulang.
+  return (
+    <figure className={`table-block${table.rows.length <= 12 ? ' keep-together' : ''}`}>
+      <figcaption>{table.title}</figcaption>
+      <div className="table-scroll">
+        <table>
+          <thead><tr>{table.headers.map((header, column) => <th key={header} className={numeric[column] ? 'num' : undefined}>{header}</th>)}</tr></thead>
+          <tbody>
+            {table.rows.map((row, rowIndex) => (
+              <tr key={`${table.title}-${rowIndex}`}>{row.map((cell, column) => <td key={column} className={numeric[column] ? 'num' : undefined}>{cell}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </figure>
+  )
+}
+
 function ReportSectionView({ section, index }: { section: ReportSection; index: number }) {
-  const hasRows = section.tables.some(table => table.rows.length > 0)
+  const tables = section.tables.filter(table => table.rows.length > 0)
   return (
     <section className="report-section">
-      <div className="section-heading">
-        <span>{index}</span>
-        <div>
-          <h2>{section.title}</h2>
+      <div className="section-intro">
+        <header className="section-heading">
+          <h2><span>{index}.</span> {section.title}</h2>
           <p>{section.description}</p>
-        </div>
+        </header>
+
+        <dl className="metric-grid">
+          {section.metrics.map(metric => (
+            <div className="metric-item" key={metric.label}>
+              <dt>{metric.label}</dt>
+              <dd>{metric.value}{metric.detail ? <small> {metric.detail}</small> : null}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
-      <div className="metric-grid">
-        {section.metrics.map(metric => (
-          <div className="metric-card" key={metric.label}>
-            <span>{metric.label}</span>
-            <strong>{metric.value}</strong>
-            {metric.detail ? <small>{metric.detail}</small> : null}
-          </div>
-        ))}
-      </div>
-
-      {!hasRows ? <EmptyData /> : section.tables.map(table => table.rows.length ? (
-        <div className="table-block" key={table.title}>
-          <h3>{table.title}</h3>
-          <div className="table-scroll">
-            <table>
-              <thead><tr>{table.headers.map(header => <th key={header}>{header}</th>)}</tr></thead>
-              <tbody>
-                {table.rows.map((row, rowIndex) => (
-                  <tr key={`${table.title}-${rowIndex}`}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null)}
+      {!tables.length ? <EmptyData /> : tables.map(table => <ReportTableView key={table.title} table={table} />)}
     </section>
   )
 }
@@ -201,7 +214,7 @@ export function FullReportClient({ report }: { report: FullReportData }) {
     metricOf('akademik', 'Rata-rata Nilai Rapor'),
     metricOf('kehadiran', 'Tingkat Kehadiran'),
     metricOf('kedisiplinan', 'Akumulasi Poin'),
-    metricOf('keuangan', 'Sisa DSPT'),
+    metricOf('kedisiplinan', 'Tingkat Sanksi'),
   ].filter(Boolean)
 
   return (
@@ -322,24 +335,74 @@ export function FullReportClient({ report }: { report: FullReportData }) {
       </main>
 
       <style jsx global>{`
-        .full-report-shell{min-height:100vh;background:#e8edf2;padding:24px;color:#172033;font-family:Arial,Helvetica,sans-serif}
+        .full-report-shell{min-height:100vh;background:#e8edf2;padding:24px;color:#111;font-family:Arial,Helvetica,sans-serif}
         .report-toolbar{max-width:1120px;margin:0 auto 20px;background:#fff;border:1px solid #d9e1e8;border-radius:16px;padding:16px;box-shadow:0 8px 30px rgba(15,23,42,.08)}
         .toolbar-top,.toolbar-actions,.toolbar-config,.section-options{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.toolbar-top{justify-content:space-between}.back-link{display:inline-flex;align-items:center;gap:6px;color:#475569;font-size:13px;font-weight:700}.toolbar-config{align-items:flex-start;margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0}.toolbar-config>label{min-width:250px}.toolbar-config span,.toolbar-config legend{display:block;margin-bottom:6px;color:#64748b;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em}.toolbar-config select{height:38px;width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:0 10px;font-size:13px}.toolbar-config fieldset{min-width:0;flex:1}.section-options label{display:flex;align-items:center;gap:6px;border:1px solid #dbe3ea;border-radius:999px;padding:7px 10px;color:#64748b;font-size:11px;font-weight:700;cursor:pointer}.section-options label.selected{border-color:#86bfa5;background:#eef8f2;color:#12623f}.toolbar-warning{margin-top:10px;color:#b42318;font-size:12px;font-weight:700}
-        .report-paper{box-sizing:border-box;width:210mm;min-height:297mm;margin:0 auto;background:#fff;padding:12mm 14mm 11mm;color:#000;line-height:1.4;box-shadow:0 12px 40px rgba(15,23,42,.13)}
-        .official-header img{display:block;width:100%;height:auto}.confidential{display:flex;align-items:center;justify-content:center;gap:5px;margin:5mm auto 2mm;width:max-content;border:1px solid #000;color:#000;padding:3px 9px;font-size:8pt;font-weight:800;letter-spacing:.08em}.confidential svg{width:12px;height:12px}.report-title{text-align:center;margin:3mm 0 7mm}.report-title h1{margin:0;text-transform:uppercase;font-family:"Times New Roman",serif;font-size:17pt;letter-spacing:.03em}.report-title p{margin:2mm 0 0;font-size:9pt;color:#000}
-        .student-identity{display:grid;grid-template-columns:32mm 1fr;gap:6mm;border:1px solid #000;padding:5mm;background:#fff}.student-photo{width:32mm;height:43mm;border:1px solid #000;background:#fff;overflow:hidden}.student-photo>img{width:100%;height:100%;object-fit:cover;object-position:center top}.photo-placeholder{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#000;text-align:center}.photo-placeholder svg{width:16mm;height:16mm;opacity:1}.photo-placeholder strong{font-size:14pt}.photo-placeholder span{margin-top:2mm;font-size:8pt}.identity-content h2{margin:0 0 3mm;font-family:"Times New Roman",serif;font-size:16pt;border-bottom:2px solid #000;padding-bottom:2mm}.identity-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2.3mm 5mm}.identity-grid dl{display:grid;grid-template-columns:29mm minmax(0,1fr);column-gap:2mm;margin:0;font-size:8pt}.identity-grid dl.wide{grid-column:1/-1}.identity-grid dt{overflow-wrap:anywhere;font-weight:700;color:#000}.identity-grid dd{margin:0;font-weight:600}
-        .executive-summary{margin-top:7mm;border:1px solid #000;padding:4mm;break-inside:avoid}.executive-summary>h2,.report-approval>h2{margin:0 0 3mm;font-family:"Times New Roman",serif;text-transform:uppercase;font-size:12pt;color:#000}.executive-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:2mm}.executive-grid>div{border:1px solid #000;background:#fff;padding:2.5mm}.executive-grid span{display:block;font-size:8pt;color:#000;text-transform:uppercase;font-weight:700}.executive-grid strong{display:block;margin-top:1mm;font-size:10pt}.contents-list{margin-top:3mm;font-size:8pt}.contents-list ol{display:grid;grid-template-columns:1fr 1fr;margin:1.5mm 0 0;padding-left:6mm;gap:1mm 5mm}
-        .report-section{margin-top:8mm;break-before:page}.section-heading{display:flex;align-items:flex-start;gap:3mm;border-bottom:2px solid #000;padding-bottom:2mm;margin-bottom:3mm}.section-heading>span{flex-shrink:0;display:grid;place-items:center;width:8mm;height:8mm;border-radius:50%;border:1px solid #000;background:#fff;color:#000;font-family:"Times New Roman",serif;font-weight:700}.section-heading h2{margin:0;font-family:"Times New Roman",serif;font-size:13pt;text-transform:uppercase}.section-heading p{margin:1mm 0 0;color:#000;font-size:8pt}.metric-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2mm;margin-bottom:4mm}.metric-card{border:1px solid #000;padding:2.5mm;break-inside:avoid}.metric-card span{display:block;color:#000;font-size:8pt;text-transform:uppercase;font-weight:700}.metric-card strong{display:block;margin-top:1mm;font-size:10pt}.metric-card small{font-size:8pt;color:#000}.table-block{margin:4mm 0;break-inside:auto}.table-block h3{margin:0 0 1.5mm;font-family:"Times New Roman",serif;font-size:10pt;color:#000}.table-scroll{overflow:visible}.table-block table{width:100%;border-collapse:collapse;font-size:8pt}.table-block thead{display:table-header-group}.table-block tr{break-inside:avoid}.table-block th,.table-block td{border:1px solid #000;padding:1.5mm;vertical-align:top;overflow-wrap:anywhere}.table-block th{background:#fff;text-align:left;font-weight:800}.table-block tbody tr:nth-child(even){background:#fff}.report-empty{border:1px dashed #000;background:#fff;padding:5mm;text-align:center;color:#000;font-size:8pt;font-style:italic}
-        .report-approval{margin-top:10mm;break-before:page}.report-approval>p{font-size:8pt;line-height:1.5}.signature-grid{display:grid;grid-template-columns:1fr 1fr;gap:22mm;margin-top:8mm}.signature-block{font-size:8pt}.signature-block p{margin:0 0 1mm}.signature-space{height:22mm;position:relative}.signature-space img{display:block;max-height:22mm;max-width:45mm;object-fit:contain}.signature-block strong,.signature-block span{display:block}.signature-block strong{text-decoration:underline}.report-footer{margin-top:12mm;border-top:1px solid #000;padding-top:2mm;text-align:center;color:#000;font-size:8pt}
+
+        /* ---------- Kertas laporan (layar & cetak) ---------- */
+        .report-paper{box-sizing:border-box;width:210mm;min-height:297mm;margin:0 auto;background:#fff;padding:12mm 15mm 12mm;color:#111;font-size:10pt;line-height:1.4;box-shadow:0 12px 40px rgba(15,23,42,.13);-webkit-print-color-adjust:exact;print-color-adjust:exact}
         .report-paper,.report-paper *{box-sizing:border-box}
-        .report-paper h2,.report-paper h3,.section-heading{break-after:avoid}
         .report-paper img{filter:grayscale(1)}
-        .signature-space img{filter:grayscale(1) contrast(1.4)}
-        .metric-card strong,.identity-grid dd{overflow-wrap:anywhere}
-        @media screen and (max-width:900px){.full-report-shell{padding:10px}.report-paper{width:100%;padding:18px}.toolbar-actions{width:100%}.toolbar-actions>*{flex:1}.student-identity{grid-template-columns:100px 1fr}.student-photo{width:100px;height:133px}.identity-grid{grid-template-columns:1fr}.identity-grid dl.wide{grid-column:auto}.executive-grid,.metric-grid{grid-template-columns:1fr 1fr}}
-        @page{size:A4 portrait;margin:12mm 14mm 10mm}
+        .official-header img{display:block;width:100%;height:auto;max-height:36mm;object-fit:contain}
+
+        .confidential{display:flex;align-items:center;justify-content:center;gap:5px;margin:4mm auto 0;width:max-content;border:1px solid #111;padding:2px 9px;font-size:8pt;font-weight:700;letter-spacing:.1em}.confidential svg{width:11px;height:11px}
+        .report-title{text-align:center;margin:3mm 0 6mm}.report-title h1{margin:0;text-transform:uppercase;font-family:"Times New Roman",Times,serif;font-size:16pt;letter-spacing:.04em}.report-title p{margin:1.5mm 0 0;font-size:10pt}
+
+        .student-identity{display:grid;grid-template-columns:30mm 1fr;gap:6mm;border:1px solid #111;padding:4.5mm;break-inside:avoid}
+        .student-photo{width:30mm;height:40mm;border:1px solid #111;overflow:hidden}.student-photo>img{width:100%;height:100%;object-fit:cover;object-position:center top}
+        .photo-placeholder{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}.photo-placeholder svg{width:14mm;height:14mm}.photo-placeholder strong{font-size:14pt}.photo-placeholder span{margin-top:1.5mm;font-size:7.5pt}
+        .identity-content h2{margin:0 0 3mm;font-family:"Times New Roman",Times,serif;font-size:15pt;border-bottom:1.5pt solid #111;padding-bottom:1.5mm}
+        .identity-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2mm 6mm}.identity-grid dl{display:grid;grid-template-columns:27mm minmax(0,1fr);column-gap:2mm;margin:0;font-size:9pt}.identity-grid dl.wide{grid-column:1/-1}.identity-grid dt{color:#444}.identity-grid dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+
+        .executive-summary{margin-top:6mm;break-inside:avoid}
+        .executive-summary>h2,.report-approval>h2{margin:0 0 2.5mm;font-family:"Times New Roman",Times,serif;text-transform:uppercase;font-size:12pt;letter-spacing:.03em;border-bottom:1.5pt solid #111;padding-bottom:1.2mm}
+        .executive-grid{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:1px solid #111}.executive-grid>div{padding:2.5mm 3mm;border-left:1px solid #111}.executive-grid>div:first-child{border-left:0}
+        .executive-grid span{display:block;font-size:8pt;color:#444;text-transform:uppercase;letter-spacing:.03em}.executive-grid strong{display:block;margin-top:.8mm;font-size:13pt}
+        .contents-list{margin-top:3mm;font-size:9pt}.contents-list ol{display:grid;grid-template-columns:1fr 1fr;margin:1mm 0 0;padding-left:5mm;gap:.6mm 6mm}
+
+        /* Bagian mengalir tanpa halaman baru paksa; judul selalu ikut bersama isinya. */
+        .report-section{margin-top:8mm}
+        .section-intro{break-inside:avoid}
+        .section-heading{border-bottom:1.5pt solid #111;padding-bottom:1.5mm;margin-bottom:3mm}
+        .section-heading h2{margin:0;font-family:"Times New Roman",Times,serif;font-size:13pt;text-transform:uppercase;letter-spacing:.02em}.section-heading h2 span{display:inline-block;min-width:6mm}
+        .section-heading p{margin:1mm 0 0;font-size:8.5pt;color:#333}
+
+        .metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 4mm;border-top:1px solid #111;border-left:1px solid #111}
+        .metric-item{padding:2mm 2.5mm;border-right:1px solid #111;border-bottom:1px solid #111;min-width:0}
+        .metric-item dt{font-size:7.5pt;color:#444;text-transform:uppercase;letter-spacing:.03em}
+        .metric-item dd{margin:.6mm 0 0;font-size:11pt;font-weight:700;overflow-wrap:anywhere}.metric-item dd small{font-size:8pt;font-weight:400;color:#444}
+
+        .table-block{margin:0 0 4.5mm}
+        .table-block.keep-together{break-inside:avoid}
+        .table-block figcaption{margin:0 0 1.2mm;font-size:9.5pt;font-weight:700;break-after:avoid}
+        .table-scroll{overflow-x:auto}
+        .table-block table{width:100%;border-collapse:collapse;font-size:9pt;line-height:1.35}
+        .table-block thead{display:table-header-group}
+        .table-block tr{break-inside:avoid}
+        .table-block th,.table-block td{border:.75pt solid #555;padding:1.4mm 2mm;vertical-align:top;text-align:left;overflow-wrap:anywhere}
+        .table-block th{background:#e9e9e9;font-weight:700;font-size:8.5pt}
+        .table-block tbody tr:nth-child(even) td{background:#f6f6f6}
+        .table-block .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;width:1%}
+        .report-empty{border:1px dashed #777;padding:3mm;text-align:center;color:#444;font-size:9pt;font-style:italic}
+
+        .report-approval{margin-top:10mm;break-inside:avoid}.report-approval>p{font-size:9pt;line-height:1.5;margin:0}
+        .signature-grid{display:grid;grid-template-columns:1fr 1fr;gap:20mm;margin-top:6mm}.signature-block{font-size:10pt}.signature-block p{margin:0 0 1mm}
+        .signature-space{height:22mm;position:relative}.signature-space img{display:block;max-height:22mm;max-width:45mm;object-fit:contain;filter:grayscale(1) contrast(1.4)}
+        .signature-block strong,.signature-block span{display:block}.signature-block strong{text-decoration:underline}
+        .report-footer{margin-top:10mm;border-top:1px solid #111;padding-top:2mm;text-align:center;font-size:8pt;color:#333;break-inside:avoid}
+
+        @media screen and (max-width:900px){.full-report-shell{padding:10px}.report-paper{width:100%;padding:18px}.toolbar-actions{width:100%}.toolbar-actions>*{flex:1}.student-identity{grid-template-columns:100px 1fr}.student-photo{width:100px;height:133px}.identity-grid{grid-template-columns:1fr}.identity-grid dl.wide{grid-column:auto}.executive-grid,.metric-grid{grid-template-columns:1fr 1fr}.executive-grid>div{border-left:0;border-top:1px solid #111}}
+
+        @page{size:A4 portrait;margin:12mm 14mm 14mm;
+          @bottom-left{content:"Laporan Lengkap Perkembangan Siswa — Rahasia";font:8pt Arial,Helvetica,sans-serif;color:#444}
+          @bottom-right{content:"Halaman " counter(page) " dari " counter(pages);font:8pt Arial,Helvetica,sans-serif;color:#444}
+        }
         @media print{
-          html,body{margin:0!important;padding:0!important;background:#fff!important}.print-hidden{display:none!important}.full-report-shell{padding:0!important;background:#fff!important}.report-paper{width:auto;min-height:0;margin:0;padding:0;box-shadow:none!important;color:#000!important;-webkit-print-color-adjust:economy;print-color-adjust:economy}.report-section{break-before:page}.table-scroll{overflow:visible!important}.official-header img{max-height:37mm;object-fit:contain}.report-footer{break-inside:avoid}
+          html,body{margin:0!important;padding:0!important;background:#fff!important}
+          .print-hidden{display:none!important}
+          .full-report-shell{padding:0!important;background:#fff!important}
+          .report-paper{width:auto;min-height:0;margin:0;padding:0;box-shadow:none!important}
+          .table-scroll{overflow:visible!important}
         }
       `}</style>
     </div>

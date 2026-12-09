@@ -242,7 +242,7 @@ export const APP_MODULES: ModuleItem[] = [
       'Kehadiran Full Report menghitung status akhir per hari setelah KBM dengan aturan yang sama dengan rekap absensi (Perizinan Siswa > keputusan wali > catatan guru; izin resmi = Hadir, sakit = Sakit); seluruh riwayat mengikuti kelas dan jadwal tiap semester, rekap per bulan dari status akhir, hari mendatang tidak dihitung; arsip rekap bulanan lama hanya tampil bila ada dan tidak dipakai dalam perhitungan',
       'Kedisiplinan Full Report hanya memakai pelanggaran terpublikasi (poin snapshot); tingkat sanksi mengikuti total poin kumulatif seperti Buku Induk. Bagian BK hanya mencetak bidang, jumlah layanan, dan ada/tidaknya rencana tindak lanjut (tanpa narasi)',
       'Tab Rekap Absensi menampilkan sumber status termasuk Perizinan Siswa, menandai keputusan wali yang tidak dipakai karena Perizinan diprioritaskan, dan membatasi rentang maksimal 1 semester',
-      'Cetak Full Report dioptimalkan hitam putih: teks dan garis tabel hitam, latar putih, gambar grayscale, serta margin A4 konsisten di setiap halaman',
+      'Cetak Full Report (A4, hitam putih) tanpa bagian Keuangan: bagian mengalir tanpa halaman baru paksa, judul bagian/tabel tidak terpisah dari isinya, tabel pendek tidak terpotong, header tabel berulang di halaman berikutnya, kolom angka rata kanan, huruf 9–10pt, serta nomor "Halaman X dari Y" di kaki setiap halaman',
       'Sinkronisasi lengkap biodata pribadi, domisili/asrama, dan data orang tua/wali',
       'Histori mutasi & kelas',
       'Import/Export data siswa',

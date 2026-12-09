@@ -18,7 +18,6 @@ export type FullReportSectionId =
   | 'kedisiplinan'
   | 'bk_catatan'
   | 'program'
-  | 'keuangan'
   | 'komunikasi'
 
 export type ReportMetric = { label: string; value: string; detail?: string }
@@ -85,12 +84,6 @@ function integer(value: unknown): string {
 
 function decimal(value: unknown): string {
   return new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(number(value))
-}
-
-function rupiah(value: unknown): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency', currency: 'IDR', maximumFractionDigits: 0,
-  }).format(number(value))
 }
 
 function date(value: unknown): string {
@@ -257,7 +250,6 @@ export async function loadFullStudentReport(
     violationRecords, cumulativeDisciplinePoints, warningLetters, warningFollowups, warningDecision, sanctionConfigs,
     bkRows, notesRows, tahfidzProgress, tahfidzLogs, tahfidzScores,
     extracurricularRows, extracurricularAttendance,
-    dspt, sppOpening, cooperativeRows, transactions, discounts, promises, paymentSubmissions,
     parentNotifications, parentSummons, parentNotes, parentSuggestions, outgoingLetters,
     principal, latestHomeroom,
   ] = await Promise.all([
@@ -356,21 +348,6 @@ export async function loadFullStudentReport(
       JOIN ekstrakurikuler e ON e.id = p.ekstrakurikuler_id
       WHERE a.siswa_id = ?${taFilter('p.tahun_ajaran_id').sql}
       GROUP BY e.nama, UPPER(a.status) ORDER BY e.nama`, [studentId, ...taBinds]),
-    safeFirst<any>(db, `SELECT nominal_target, total_dibayar, total_diskon, status FROM fin_dspt WHERE siswa_id = ?`, [studentId]),
-    safeFirst<any>(db, `SELECT jumlah, total_dibayar, status FROM fin_spp_saldo_awal WHERE siswa_id = ?`, [studentId]),
-    safeAll<any>(db, `SELECT COUNT(*) AS tagihan, SUM(total_nominal) AS nominal,
-      SUM(total_dibayar) AS dibayar, SUM(total_diskon) AS diskon
-      FROM fin_koperasi_tagihan WHERE siswa_id = ?${taSql}`, [studentId, ...taBinds]),
-    (() => { const f = dateFilter('created_at'); return safeAll<any>(db, `SELECT kategori, COUNT(*) AS jumlah,
-      SUM(CASE WHEN is_void = 0 THEN jumlah_total ELSE 0 END) AS total,
-      SUM(CASE WHEN is_void = 1 THEN 1 ELSE 0 END) AS void
-      FROM fin_transaksi WHERE siswa_id = ?${f.sql} GROUP BY kategori`, [studentId, ...f.binds]) })(),
-    (() => { const f = dateFilter('created_at'); return safeAll<any>(db, `SELECT alasan, COUNT(*) AS jumlah, SUM(jumlah) AS total
-      FROM fin_diskon WHERE siswa_id = ?${f.sql} GROUP BY alasan`, [studentId, ...f.binds]) })(),
-    (() => { const f = dateFilter('tanggal_janji'); return safeAll<any>(db, `SELECT target_type, COUNT(*) AS jumlah
-      FROM fin_janji_bayar WHERE siswa_id = ?${f.sql} GROUP BY target_type`, [studentId, ...f.binds]) })(),
-    (() => { const f = dateFilter('created_at'); return safeAll<any>(db, `SELECT status, COUNT(*) AS jumlah, SUM(jumlah) AS total
-      FROM fin_payment_submissions WHERE siswa_id = ?${f.sql} GROUP BY status`, [studentId, ...f.binds]) })(),
     (() => { const f = dateFilter('created_at'); return safeAll<any>(db, `SELECT type, level, COUNT(*) AS jumlah,
       SUM(CASE WHEN is_read = 1 THEN 1 ELSE 0 END) AS dibaca FROM parent_notifications
       WHERE siswa_id = ?${f.sql} GROUP BY type, level`, [studentId, ...f.binds]) })(),
@@ -465,11 +442,6 @@ export async function loadFullStudentReport(
   const permitCountedAs = (row: any) => studentPermissionStatusFromReason(row.alasan) === 'SAKIT'
     ? 'Sakit'
     : number(row.hitung_sebagai_hadir) === 1 ? 'Hadir (kepentingan sekolah)' : 'Hadir (izin resmi)'
-  const transactionTotal = transactions.reduce((sum, row) => sum + number(row.total), 0)
-  const dsptOutstanding = Math.max(0, number(dspt?.nominal_target) - number(dspt?.total_dibayar) - number(dspt?.total_diskon))
-  const sppOutstanding = Math.max(0, number(sppOpening?.jumlah) - number(sppOpening?.total_dibayar))
-  const coop = cooperativeRows[0] || {}
-  const coopOutstanding = Math.max(0, number(coop.nominal) - number(coop.dibayar) - number(coop.diskon))
 
   const sections: ReportSection[] = [
     section('identitas', 'Identitas dan Riwayat Pendidikan', `Profil administrasi dan perjalanan kelas pada ${periodLabel(period)}.`, [
@@ -575,24 +547,6 @@ export async function loadFullStudentReport(
       }) },
       { title: 'Ekstrakurikuler', headers: ['Kegiatan', 'Status', 'Nilai', 'Tahun/Semester'], rows: extracurricularRows.map(row => [text(row.nama), text(row.status), text(row.nilai), row.tahun_ajaran ? `${row.tahun_ajaran} / ${text(row.semester)}` : '-']) },
       { title: 'Ketidakhadiran Ekstrakurikuler', headers: ['Kegiatan', 'Status', 'Jumlah'], rows: extracurricularAttendance.map(row => [text(row.nama), text(row.status), integer(row.jumlah)]) },
-    ]),
-    section('keuangan', 'Keuangan Siswa', `Ringkasan kewajiban dan pembayaran pada ${periodLabel(period)}.`, [
-      { label: 'Sisa DSPT', value: rupiah(dsptOutstanding) },
-      { label: 'Sisa SPP', value: rupiah(sppOutstanding) },
-      { label: 'Sisa Koperasi', value: rupiah(coopOutstanding) },
-      { label: 'Total Transaksi', value: rupiah(transactionTotal) },
-      { label: 'Janji Bayar', value: integer(promises.reduce((s, r) => s + number(r.jumlah), 0)) },
-      { label: 'Pengajuan Pembayaran', value: integer(paymentSubmissions.reduce((s, r) => s + number(r.jumlah), 0)) },
-    ], [
-      { title: 'Ringkasan Tagihan', headers: ['Jenis', 'Nominal', 'Dibayar', 'Diskon', 'Sisa'], rows: [
-        ['DSPT', rupiah(dspt?.nominal_target), rupiah(dspt?.total_dibayar), rupiah(dspt?.total_diskon), rupiah(dsptOutstanding)],
-        ['SPP terdahulu', rupiah(sppOpening?.jumlah), rupiah(sppOpening?.total_dibayar), rupiah(0), rupiah(sppOutstanding)],
-        ['Koperasi', rupiah(coop.nominal), rupiah(coop.dibayar), rupiah(coop.diskon), rupiah(coopOutstanding)],
-      ] },
-      { title: 'Transaksi per Kategori', headers: ['Kategori', 'Transaksi', 'Total Sah', 'Dibatalkan'], rows: transactions.map(row => [text(row.kategori), integer(row.jumlah), rupiah(row.total), integer(row.void)]) },
-      { title: 'Keringanan', headers: ['Alasan', 'Jumlah', 'Total'], rows: discounts.map(row => [text(row.alasan), integer(row.jumlah), rupiah(row.total)]) },
-      { title: 'Janji Bayar', headers: ['Jenis', 'Jumlah'], rows: groupRows(promises, 'target_type') },
-      { title: 'Pengajuan Pembayaran', headers: ['Status', 'Jumlah', 'Nominal'], rows: paymentSubmissions.map(row => [text(row.status), integer(row.jumlah), rupiah(row.total)]) },
     ]),
     section('komunikasi', 'Komunikasi Orang Tua dan Administrasi', `Ringkasan komunikasi langsung dan dokumen siswa pada ${periodLabel(period)}.`, [
       { label: 'Notifikasi Langsung', value: integer(parentNotifications.reduce((s, r) => s + number(r.jumlah), 0)) },
