@@ -195,11 +195,13 @@ export function FullReportClient({ report }: { report: FullReportData }) {
     }
   }
 
+  const metricOf = (id: FullReportSectionId, label: string) =>
+    report.sections.find(section => section.id === id)?.metrics.find(metric => metric.label === label)
   const executive = [
-    report.sections.find(section => section.id === 'akademik')?.metrics[0],
-    report.sections.find(section => section.id === 'kehadiran')?.metrics[1],
-    report.sections.find(section => section.id === 'kedisiplinan')?.metrics[1],
-    report.sections.find(section => section.id === 'keuangan')?.metrics[0],
+    metricOf('akademik', 'Rata-rata Nilai Rapor'),
+    metricOf('kehadiran', 'Tingkat Kehadiran'),
+    metricOf('kedisiplinan', 'Akumulasi Poin'),
+    metricOf('keuangan', 'Sisa DSPT'),
   ].filter(Boolean)
 
   return (

@@ -242,6 +242,8 @@ export async function getFinalAttendanceForClass(
   endDate: string,
   options?: {
     tahunAjaranId?: string; siswaId?: string; siswaIds?: string[]; fresh?: boolean; historicalStudentId?: string
+    /** Seperti historicalStudentId, untuk beberapa siswa sekaligus (kelas riwayat pada satu semester). */
+    historicalStudentIds?: string[]
     /** Konteks bersama untuk rentang yang sama; hanya dipakai untuk TA aktif. */
     shared?: FinalAttendanceSharedContext
     /** Cetak massal: jangan simpan hasil besar ke mem-cache agar memory isolate tetap kecil. */
@@ -255,15 +257,17 @@ export async function getFinalAttendanceForClass(
   // Include the clock minute: cached temporary results must expire at the KBM boundary.
   // Official history reports supply a class/semester context independently of
   // the student's current class or active status. Live callers keep their roster.
-  const historicalStudentId = options?.historicalStudentId
-  if (historicalStudentId && !options?.tahunAjaranId) throw new Error('Historical attendance requires a semester')
-  const selectedIds = historicalStudentId ? [historicalStudentId] : options?.siswaId ? [options.siswaId] : options?.siswaIds
-  const currentClassSql = historicalStudentId ? '1 = 1' : 's.kelas_id = ?'
-  const currentClassBinds = historicalStudentId ? [] : [kelasId]
+  const historicalIds = options?.historicalStudentIds
+    ?? (options?.historicalStudentId ? [options.historicalStudentId] : undefined)
+  const isHistorical = historicalIds !== undefined
+  if (isHistorical && !options?.tahunAjaranId) throw new Error('Historical attendance requires a semester')
+  const selectedIds = historicalIds ?? (options?.siswaId ? [options.siswaId] : options?.siswaIds)
+  const currentClassSql = isHistorical ? '1 = 1' : 's.kelas_id = ?'
+  const currentClassBinds = isHistorical ? [] : [kelasId]
   if (selectedIds?.length === 0) return null
   const studentSql = (column: string) => selectedIds ? ` AND ${column} IN (${selectedIds.map(() => '?').join(',')})` : ''
   const now = new Date()
-  const cacheKey = `final-att:v5:${Math.floor(now.getTime() / 60_000)}:${kelasId}:${startDate}:${endDate}:${options?.tahunAjaranId ?? ''}:${selectedIds?.join(',') ?? ''}:${historicalStudentId ? 'history' : 'live'}`
+  const cacheKey = `final-att:v5:${Math.floor(now.getTime() / 60_000)}:${kelasId}:${startDate}:${endDate}:${options?.tahunAjaranId ?? ''}:${selectedIds?.join(',') ?? ''}:${isHistorical ? 'history' : 'live'}`
   const cached = getMemCache<FinalAttendanceClassData>(cacheKey)
   if (cached && !options?.fresh) return cached
 
@@ -289,7 +293,7 @@ export async function getFinalAttendanceForClass(
       WHERE k.id = ?
     `).bind(kelasId).first<ClassRow>(),
     db.prepare(`SELECT id, nama_lengkap, nisn, nis_lokal, jenis_kelamin, foto_url
-      FROM siswa WHERE ${historicalStudentId ? '1 = 1' : "kelas_id = ? AND status = 'aktif'"} ${studentSql('id')}
+      FROM siswa WHERE ${isHistorical ? '1 = 1' : "kelas_id = ? AND status = 'aktif'"} ${studentSql('id')}
       ORDER BY nama_lengkap`).bind(...currentClassBinds, ...(selectedIds || [])).all<StudentRow>(),
     shared
       ? Promise.resolve(shared.ta)

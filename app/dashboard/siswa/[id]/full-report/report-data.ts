@@ -1,9 +1,11 @@
 import { formatNamaKelas } from '@/lib/utils'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { createSignedMediaUrl } from '@/lib/media-security'
-import { getFinalAttendanceForClass } from '@/lib/wali-kelas-attendance'
-import { summarizeKelasBinaanAttendance } from '@/lib/kelas-binaan-attendance'
 import { academicPeriodDates } from '@/lib/tahun-ajaran'
+import { attendanceStatusLabel, studentPermissionStatusFromReason } from '@/lib/attendance-status'
+import { loadPublishedDisciplineRecords, loadPublishedDisciplineTotals } from '@/lib/discipline-history'
+import { ensureParentDisciplineSchema } from '@/lib/parent-discipline'
+import { loadStudentsDailyAttendance, monthLabel, summarizeStudentPeriodAttendance } from '@/lib/student-period-attendance'
 
 export { academicPeriodDates } from '@/lib/tahun-ajaran'
 
@@ -174,45 +176,16 @@ async function loadFullReportAttendanceWithCorrections(
   semesters: Array<ReportPeriod & { is_active?: number }>,
   period: ReportPeriod | null,
 ) {
-  const history = await safeAll<{ kelas_id: string; tahun_ajaran_id: string }>(db, `
-    SELECT kelas_id, tahun_ajaran_id FROM riwayat_kelas
-    WHERE siswa_id = ? ORDER BY created_at DESC
-  `, [studentId])
-  const recordedClasses = await safeAll<{ kelas_id: string; tahun_ajaran_id: string }>(db, `
-    SELECT DISTINCT pm.kelas_id, pm.tahun_ajaran_id
-    FROM absensi_siswa ab JOIN penugasan_mengajar pm ON pm.id = ab.penugasan_id
-    WHERE ab.siswa_id = ?
-  `, [studentId])
   const selectedIds = period ? period.semesterIds || [period.id] : null
-  const totals = { hadir: 0, sakit: 0, izin: 0, alfa: 0, finalCount: 0 }
-  const correctionCounts = new Map<string, number>()
-  // Keep semesters separate: historical days must use their own class and schedule.
-  for (const semester of semesters) {
-    if (selectedIds && !selectedIds.includes(semester.id)) continue
-    if (!semester.startDate || !semester.endDate) continue
-    const classId = history.find(row => row.tahun_ajaran_id === semester.id)?.kelas_id
-      || recordedClasses.find(row => row.tahun_ajaran_id === semester.id)?.kelas_id
-      || (semester.is_active ? currentClassId : null)
-    if (!classId) continue
-    const classData = await getFinalAttendanceForClass(db, classId, semester.startDate, semester.endDate, {
-      tahunAjaranId: semester.id,
-      historicalStudentId: studentId,
-      fresh: true,
-    })
-    const days = classData?.statusByStudent.get(studentId) || []
-    const summary = summarizeKelasBinaanAttendance(days)
-    for (const day of days) {
-      if (day.is_daily_final && ['wali_kelas', 'koreksi_wali_kelas'].includes(day.sumber_status)) {
-        correctionCounts.set(day.status_akhir, (correctionCounts.get(day.status_akhir) ?? 0) + 1)
-      }
-    }
-    totals.hadir += summary.hadir
-    totals.sakit += summary.sakit
-    totals.izin += summary.izin
-    totals.alfa += summary.alfa
-    totals.finalCount += summary.finalCount
+  // Pisahkan per semester: hari riwayat memakai kelas dan jadwal semesternya sendiri.
+  const scoped = semesters.filter(semester => !selectedIds || selectedIds.includes(semester.id))
+  const days = (await loadStudentsDailyAttendance(db, [{ id: studentId, currentClassId }], scoped)).get(studentId) || []
+  const summary = summarizeStudentPeriodAttendance(days)
+  return {
+    totals: { hadir: summary.hadir, sakit: summary.sakit, izin: summary.izin, alfa: summary.alfa, finalCount: summary.finalCount },
+    corrections: summary.waliCorrections,
+    summary,
   }
-  return { totals, corrections: Array.from(correctionCounts, ([status, jumlah]) => ({ status, jumlah })) }
 }
 
 export async function loadFullStudentReport(
@@ -274,12 +247,14 @@ export async function loadFullStudentReport(
   const defaultTa = taFilter('tahun_ajaran_id')
   const taSql = defaultTa.sql
   const taBinds = defaultTa.binds
+  // Kolom snapshot & status publikasi pelanggaran disiapkan sekali sebelum dibaca.
+  const disciplineReady = ensureParentDisciplineSchema(db).catch(() => undefined)
 
   const [
     classHistory, admission, admissionAchievements, academicRecord, dailyGrades, programTests,
     tkaRows, psychology, plotting, futurePlans, universityResults,
-    { totals: dailyAttendance, corrections: attendanceCorrections }, monthlyAttendance, classPermits, exitPermits,
-    violations, warningLetters, warningFollowups, warningDecision, sanctionConfigs,
+    { totals: dailyAttendance, corrections: attendanceCorrections, summary: attendanceSummary }, monthlyAttendance, classPermits, exitPermits,
+    violationRecords, cumulativeDisciplinePoints, warningLetters, warningFollowups, warningDecision, sanctionConfigs,
     bkRows, notesRows, tahfidzProgress, tahfidzLogs, tahfidzScores,
     extracurricularRows, extracurricularAttendance,
     dspt, sppOpening, cooperativeRows, transactions, discounts, promises, paymentSubmissions,
@@ -344,22 +319,24 @@ export async function loadFullStudentReport(
       LEFT JOIN tahun_ajaran ta ON ta.id = r.tahun_ajaran_id
       WHERE r.siswa_id = ?${taFilter('r.tahun_ajaran_id').sql}
       GROUP BY r.tahun_ajaran_id, r.bulan ORDER BY ta.nama, ta.semester, r.bulan`, [studentId, ...taBinds]),
-    (() => { const f = dateFilter('tanggal'); return safeAll<any>(db, `SELECT alasan, COUNT(*) AS jumlah
-      FROM izin_tidak_masuk_kelas WHERE siswa_id = ?${f.sql} GROUP BY alasan ORDER BY jumlah DESC`, [studentId, ...f.binds]) })(),
+    (() => { const f = dateFilter('itk.tanggal'); return safeAll<any>(db, `SELECT itk.alasan, COUNT(*) AS jumlah,
+      MAX(COALESCE(aik.hitung_sebagai_hadir, 0)) AS hitung_sebagai_hadir
+      FROM izin_tidak_masuk_kelas itk LEFT JOIN alasan_izin_kelas aik ON aik.alasan = itk.alasan
+      WHERE itk.siswa_id = ?${f.sql} GROUP BY itk.alasan ORDER BY jumlah DESC`, [studentId, ...f.binds]) })(),
     (() => { const f = dateFilter('waktu_keluar'); return safeAll<any>(db, `SELECT status, COUNT(*) AS jumlah
       FROM izin_keluar_komplek WHERE siswa_id = ?${f.sql} GROUP BY status`, [studentId, ...f.binds]) })(),
-    safeAll<any>(db, `SELECT mp.kategori, COUNT(*) AS jumlah, SUM(mp.poin) AS poin
-      FROM siswa_pelanggaran sp JOIN master_pelanggaran mp ON mp.id = sp.master_pelanggaran_id
-      WHERE sp.siswa_id = ?${taFilter('sp.tahun_ajaran_id').sql}
-      GROUP BY mp.kategori ORDER BY poin DESC`, [studentId, ...taBinds]),
+    disciplineReady.then(() => loadPublishedDisciplineRecords(db, [studentId], period ? taBinds : undefined)),
+    disciplineReady.then(() => loadPublishedDisciplineTotals(db, studentId)).then(totals => number(totals[studentId])).catch(() => 0),
     (() => { const f = dateFilter('tanggal_sp'); return safeAll<any>(db, `SELECT level, COUNT(*) AS jumlah, MAX(total_poin) AS poin_tertinggi
       FROM surat_peringatan WHERE siswa_id = ?${f.sql} GROUP BY level ORDER BY level`, [studentId, ...f.binds]) })(),
     (() => { const f = dateFilter('tanggal'); return safeAll<any>(db, `SELECT jenis, COUNT(*) AS jumlah
       FROM sp_tindak_lanjut WHERE siswa_id = ?${f.sql} GROUP BY jenis ORDER BY jumlah DESC`, [studentId, ...f.binds]) })(),
     safeFirst<any>(db, `SELECT keputusan, tanggal FROM sp_keputusan WHERE siswa_id = ?`, [studentId]),
     safeAll<any>(db, `SELECT nama, poin_minimal, urutan FROM sanksi_config ORDER BY poin_minimal ASC`),
-    safeAll<any>(db, `SELECT bidang, tindak_lanjut, COUNT(*) AS jumlah, MIN(created_at) AS pertama, MAX(created_at) AS terakhir
-      FROM bk_rekaman WHERE siswa_id = ?${taSql} GROUP BY bidang, tindak_lanjut ORDER BY bidang`, [studentId, ...taBinds]),
+    safeAll<any>(db, `SELECT bidang, COUNT(*) AS jumlah,
+      SUM(CASE WHEN TRIM(COALESCE(tindak_lanjut, '')) = '' THEN 0 ELSE 1 END) AS dengan_rencana,
+      MIN(created_at) AS pertama, MAX(created_at) AS terakhir
+      FROM bk_rekaman WHERE siswa_id = ?${taSql} GROUP BY bidang ORDER BY bidang`, [studentId, ...taBinds]),
     safeAll<any>(db, `SELECT mapel_nama_snapshot, COUNT(*) AS jumlah, MIN(created_at) AS pertama, MAX(created_at) AS terakhir
       FROM catatan_siswa WHERE siswa_id = ?${taSql}
       GROUP BY mapel_nama_snapshot ORDER BY jumlah DESC`, [studentId, ...taBinds]),
@@ -471,10 +448,23 @@ export async function loadFullStudentReport(
     { status: 'IZIN', jumlah: dailyAttendance.izin },
     { status: 'ALFA', jumlah: dailyAttendance.alfa },
   ]
-  const violationPoints = violations.reduce((sum, row) => sum + number(row.poin), 0)
+  const violationCategories = new Map<string, { kategori: string; jumlah: number; poin: number }>()
+  for (const record of violationRecords) {
+    const kategori = text(record.kategori, 'Tanpa kategori')
+    const current = violationCategories.get(kategori) || { kategori, jumlah: 0, poin: 0 }
+    current.jumlah += 1
+    current.poin += number(record.poin)
+    violationCategories.set(kategori, current)
+  }
+  const violations = Array.from(violationCategories.values()).sort((a, b) => b.poin - a.poin)
+  const violationPoints = violations.reduce((sum, row) => sum + row.poin, 0)
+  // Tingkat sanksi mengikuti total poin kumulatif terpublikasi (sama dengan Buku Induk), bukan poin periode.
   const activeSanction = [...sanctionConfigs]
     .sort((a, b) => number(b.poin_minimal) - number(a.poin_minimal))
-    .find(item => violationPoints >= number(item.poin_minimal))
+    .find(item => cumulativeDisciplinePoints >= number(item.poin_minimal))
+  const permitCountedAs = (row: any) => studentPermissionStatusFromReason(row.alasan) === 'SAKIT'
+    ? 'Sakit'
+    : number(row.hitung_sebagai_hadir) === 1 ? 'Hadir (kepentingan sekolah)' : 'Hadir (izin resmi)'
   const transactionTotal = transactions.reduce((sum, row) => sum + number(row.total), 0)
   const dsptOutstanding = Math.max(0, number(dspt?.nominal_target) - number(dspt?.total_dibayar) - number(dspt?.total_diskon))
   const sppOutstanding = Math.max(0, number(sppOpening?.jumlah) - number(sppOpening?.total_dibayar))
@@ -532,23 +522,28 @@ export async function loadFullStudentReport(
       { title: 'Penjurusan', headers: ['Tahun/Semester', 'Minat', 'Status'], rows: plotting.map(row => [`${text(row.nama)} / ${text(row.semester)}`, text(row.minat_jurusan), text(row.status)]) },
       { title: 'Pendidikan Lanjutan', headers: ['Tahun/Semester', 'Jenis', 'Perguruan Tinggi', 'Program Studi', 'Jalur/Status'], rows: universityResults.map(row => [`${text(row.nama)} / ${text(row.semester)}`, text(row.jenis_data), text(row.kampus_nama), text(row.program_studi), `${text(row.jalur)} / ${text(row.status)}`]) },
     ]),
-    section('kehadiran', 'Kehadiran dan Perizinan', `Status akhir per hari setelah KBM, termasuk koreksi wali dan perizinan, pada ${periodLabel(period)}. Hari tanpa hasil akhir belum dihitung.`, [
+    section('kehadiran', 'Kehadiran dan Perizinan', `Status akhir per hari setelah KBM pada ${periodLabel(period)}, sama dengan rekap absensi: izin dari Perizinan Siswa dihitung Hadir, sakit dihitung Sakit, lalu keputusan wali kelas, lalu catatan guru. Hari tanpa status akhir belum dihitung.`, [
       { label: 'Hari Terekap', value: integer(totalAttendance), detail: 'hari dengan status akhir' },
       { label: 'Tingkat Kehadiran', value: totalAttendance ? `${decimal((present / totalAttendance) * 100)}%` : '-' },
-      { label: 'Koreksi Wali Kelas', value: integer(attendanceCorrections.reduce((s, r) => s + number(r.jumlah), 0)) },
-      { label: 'Izin Kelas', value: integer(classPermits.reduce((s, r) => s + number(r.jumlah), 0)) },
-      { label: 'Izin Keluar Kompleks', value: integer(exitPermits.reduce((s, r) => s + number(r.jumlah), 0)) },
+      { label: 'Alfa', value: integer(dailyAttendance.alfa), detail: 'hari tanpa keterangan' },
+      { label: 'Ditetapkan Perizinan', value: integer(attendanceSummary.viaPerizinan), detail: 'hari' },
+      { label: 'Keputusan Wali Kelas', value: integer(attendanceCorrections.reduce((s, r) => s + number(r.jumlah), 0)), detail: 'hari' },
+      { label: 'Belum Berstatus Akhir', value: integer(attendanceSummary.belumFinal), detail: 'hari, belum dihitung' },
     ], [
       { title: 'Status Kehadiran', headers: ['Status', 'Jumlah Hari'], rows: groupRows(attendanceWithPresent, 'status') },
-      { title: 'Arsip Rekap Bulanan', headers: ['Tahun/Semester', 'Bulan', 'Sakit', 'Izin', 'Alfa'], rows: monthlyAttendance.map(row => [`${text(row.nama)} / ${text(row.semester)}`, text(row.bulan), integer(row.sakit), integer(row.izin), integer(row.alpa)]) },
-      { title: 'Koreksi Wali Kelas', headers: ['Status Akhir', 'Jumlah'], rows: groupRows(attendanceCorrections, 'status') },
-      { title: 'Alasan Izin Kelas', headers: ['Alasan', 'Jumlah'], rows: groupRows(classPermits, 'alasan') },
-      { title: 'Izin Keluar Kompleks', headers: ['Status', 'Jumlah'], rows: groupRows(exitPermits, 'status') },
+      { title: 'Rekap per Bulan', headers: ['Bulan', 'Hadir', 'Sakit', 'Izin', 'Alfa', 'Kehadiran'], rows: attendanceSummary.monthly.map(row => {
+        const days = row.hadir + row.sakit + row.izin + row.alfa
+        return [monthLabel(row.bulan), integer(row.hadir), integer(row.sakit), integer(row.izin), integer(row.alfa), days ? `${decimal(row.hadir / days * 100)}%` : '-']
+      }) },
+      { title: 'Keputusan Wali Kelas', headers: ['Status Akhir', 'Jumlah Hari'], rows: attendanceCorrections.map(row => [attendanceStatusLabel(row.status), integer(row.jumlah)]) },
+      { title: 'Catatan Perizinan Siswa', headers: ['Alasan', 'Jumlah', 'Dihitung Sebagai'], rows: classPermits.map(row => [text(row.alasan, 'Tidak ditentukan'), integer(row.jumlah), permitCountedAs(row)]) },
+      { title: 'Izin Keluar Kompleks', headers: ['Status', 'Jumlah', 'Dihitung Sebagai'], rows: exitPermits.map(row => [text(row.status, 'Tidak ditentukan'), integer(row.jumlah), 'Hadir (izin resmi)']) },
+      { title: 'Arsip Rekap Bulanan Lama (input manual, tidak dipakai dalam perhitungan)', headers: ['Tahun/Semester', 'Bulan', 'Sakit', 'Izin', 'Alfa'], rows: monthlyAttendance.map(row => [`${text(row.nama)} / ${text(row.semester)}`, text(row.bulan), integer(row.sakit), integer(row.izin), integer(row.alpa)]) },
     ]),
-    section('kedisiplinan', 'Kedisiplinan dan Tindak Lanjut', `Ringkasan pelanggaran serta penanganan resmi pada ${periodLabel(period)}.`, [
+    section('kedisiplinan', 'Kedisiplinan dan Tindak Lanjut', `Pelanggaran yang sudah dipublikasikan serta penanganan resmi pada ${periodLabel(period)}.`, [
       { label: 'Total Pelanggaran', value: integer(violations.reduce((s, r) => s + number(r.jumlah), 0)) },
-      { label: 'Akumulasi Poin', value: integer(violationPoints) },
-      { label: 'Tingkat Sanksi', value: text(activeSanction?.nama) },
+      { label: 'Akumulasi Poin', value: integer(violationPoints), detail: period ? 'pada periode ini' : 'seluruh riwayat' },
+      { label: 'Tingkat Sanksi', value: text(activeSanction?.nama), detail: `total kumulatif ${integer(cumulativeDisciplinePoints)} poin` },
       { label: 'Surat Peringatan', value: integer(warningLetters.reduce((s, r) => s + number(r.jumlah), 0)) },
       { label: 'Tindak Lanjut', value: integer(warningFollowups.reduce((s, r) => s + number(r.jumlah), 0)) },
       { label: 'Keputusan Terakhir', value: warningDecision ? text(warningDecision.keputusan).toUpperCase() : '-' },
@@ -557,13 +552,13 @@ export async function loadFullStudentReport(
       { title: 'Surat Peringatan', headers: ['Tingkat', 'Jumlah', 'Poin Tertinggi Saat Terbit'], rows: warningLetters.map(row => [text(row.level).toUpperCase(), integer(row.jumlah), integer(row.poin_tertinggi)]) },
       { title: 'Jenis Tindak Lanjut', headers: ['Jenis', 'Jumlah'], rows: groupRows(warningFollowups, 'jenis') },
     ]),
-    section('bk_catatan', 'Bimbingan Konseling dan Catatan Internal', 'Hanya statistik, kategori, serta status penanganan; narasi mentah tidak dicetak.', [
+    section('bk_catatan', 'Bimbingan Konseling dan Catatan Internal', 'Hanya statistik dan kategori; narasi serta rencana tindak lanjut tidak dicetak.', [
       { label: 'Layanan BK', value: integer(bkRows.reduce((s, r) => s + number(r.jumlah), 0)) },
       { label: 'Bidang BK', value: integer(new Set(bkRows.map(row => row.bidang)).size) },
       { label: 'Catatan Guru', value: integer(notesRows.reduce((s, r) => s + number(r.jumlah), 0)) },
       { label: 'Mapel Pencatat', value: integer(notesRows.length) },
     ], [
-      { title: 'Layanan BK', headers: ['Bidang', 'Status Tindak Lanjut', 'Jumlah', 'Rentang'], rows: bkRows.map(row => [text(row.bidang), text(row.tindak_lanjut).replaceAll('_', ' '), integer(row.jumlah), `${date(row.pertama)} – ${date(row.terakhir)}`]) },
+      { title: 'Layanan BK', headers: ['Bidang', 'Jumlah Layanan', 'Dengan Rencana Tindak Lanjut', 'Rentang'], rows: bkRows.map(row => [text(row.bidang), integer(row.jumlah), integer(row.dengan_rencana), `${date(row.pertama)} – ${date(row.terakhir)}`]) },
       { title: 'Catatan Internal Guru', headers: ['Mata Pelajaran', 'Jumlah', 'Rentang'], rows: notesRows.map(row => [text(row.mapel_nama_snapshot), integer(row.jumlah), `${date(row.pertama)} – ${date(row.terakhir)}`]) },
     ]),
     section('program', 'Tahfidz dan Ekstrakurikuler', `Capaian program pengembangan siswa pada ${periodLabel(period)}.`, [

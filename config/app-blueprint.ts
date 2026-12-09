@@ -207,6 +207,25 @@ export const APP_MODULES: ModuleItem[] = [
 
   // --- KESISWAAN ---
   {
+    id: 'verifikasi-siswa',
+    title: 'Insight & Verifikasi Siswa',
+    href: '/dashboard/verifikasi-siswa',
+    domain: 'kesiswaan',
+    summary: 'Pusat analisis lintas-domain untuk verifikasi kondisi siswa per tahun ajaran menjelang kenaikan kelas.',
+    description: 'Antrean per kelas dan halaman insight per siswa. Status kondisi (Aman/Perlu Perhatian/Kritis) hanya ditentukan oleh dua indikator: Kehadiran dan Kedisiplinan. BK, akademik, tahfidz/ekskul, dan komunikasi ditampilkan sebagai informasi. Indikator kondisi bukan keputusan kenaikan kelas.',
+    roles: ['super_admin', 'kepsek', 'wakamad'],
+    keyFeatures: [
+      'Indikator Kehadiran memakai status absen harian akhir yang sama dengan rekap absensi (Perizinan Siswa > keputusan wali > catatan guru; izin resmi = Hadir, sakit = Sakit), per hari pada kelas & jadwal tiap semester',
+      'Rumus persentase kehadiran dapat diatur Super Admin: Hadir ÷ hari terekap (default) atau hanya Alfa yang mengurangi; ambang perhatian/kritis dalam persen',
+      'Indikator Kedisiplinan dari pelanggaran terpublikasi pada tahun ajaran (poin snapshot) dengan ambang Pengaturan Sanksi: Perhatian ≥ poin SP1 atau SP1 terbit, Kritis ≥ poin SP2 atau SP2/SP3 terbit',
+      'BK bersifat informasi (tidak memengaruhi status); hanya bidang, topik, dan ada/tidaknya rencana tindak lanjut yang ditampilkan',
+      'Rincian per bagian dalam tabel terpisah per jenis data (rekap per bulan, hari tidak hadir, catatan perizinan, pelanggaran, SP, dll.)',
+      'Tautan ke Detail Siswa dan Cetak Full Report untuk tahun ajaran yang sama',
+    ],
+    inputs: ['Status absen harian akhir', 'Pelanggaran terpublikasi & Surat Peringatan', 'Pengaturan Sanksi', 'Ambang & rumus indikator'],
+    outputs: ['Antrean prioritas verifikasi per kelas', 'Insight lintas domain per siswa'],
+  },
+  {
     id: 'siswa',
     title: 'Data Induk Siswa',
     href: '/dashboard/siswa',
@@ -220,7 +239,9 @@ export const APP_MODULES: ModuleItem[] = [
       'Profil komprehensif siswa & buku induk digital dengan navigasi tab responsif',
       'Tata Tertib menampilkan pelanggaran lintas tahun dengan label semester, jumlah kasus periode aktif, dan poin seumur hidup dari catatan terbit',
       'Menu aksi terpadu responsif (Edit biodata, Cetak Full Report, Insight Verifikasi, Mutasi, Tandai Keluar)',
-      'Kehadiran Full Report menghitung status akhir per hari setelah KBM dengan koreksi wali dan perizinan; seluruh riwayat mengikuti kelas dan jadwal tiap semester, arsip bulanan ditampilkan terpisah',
+      'Kehadiran Full Report menghitung status akhir per hari setelah KBM dengan aturan yang sama dengan rekap absensi (Perizinan Siswa > keputusan wali > catatan guru; izin resmi = Hadir, sakit = Sakit); seluruh riwayat mengikuti kelas dan jadwal tiap semester, rekap per bulan dari status akhir, hari mendatang tidak dihitung; arsip rekap bulanan lama hanya tampil bila ada dan tidak dipakai dalam perhitungan',
+      'Kedisiplinan Full Report hanya memakai pelanggaran terpublikasi (poin snapshot); tingkat sanksi mengikuti total poin kumulatif seperti Buku Induk. Bagian BK hanya mencetak bidang, jumlah layanan, dan ada/tidaknya rencana tindak lanjut (tanpa narasi)',
+      'Tab Rekap Absensi menampilkan sumber status termasuk Perizinan Siswa, menandai keputusan wali yang tidak dipakai karena Perizinan diprioritaskan, dan membatasi rentang maksimal 1 semester',
       'Cetak Full Report dioptimalkan hitam putih: teks dan garis tabel hitam, latar putih, gambar grayscale, serta margin A4 konsisten di setiap halaman',
       'Sinkronisasi lengkap biodata pribadi, domisili/asrama, dan data orang tua/wali',
       'Histori mutasi & kelas',

@@ -34,6 +34,8 @@ vi.mock('@/lib/kalender-pendidikan', () => ({
 import { getFinalAttendanceForClass } from './wali-kelas-attendance'
 import { academicPeriodDates, loadFullReportAttendance, loadFullStudentReport } from '@/app/dashboard/siswa/[id]/full-report/report-data'
 import { invalidateAttendanceCache } from './attendance-cache'
+import { loadStudentsDailyAttendance, summarizeStudentPeriodAttendance } from './student-period-attendance'
+import { loadVerificationQueue } from '@/app/dashboard/verifikasi-siswa/verification-data'
 import { attendanceDateEligible, initialAttendanceContext } from './attendance-notice-state'
 import { notifyParentsAttendanceConfigured, notifyParentsDailyAttendanceFinal, dispatchAttendanceDailyNotices, processNotificationQueueMessage, prepareAttendanceNotificationWork, flushAttendanceNotificationOutbox, saveNotificationSetting, getNotificationSetting, type NotificationQueueMessage } from './notification-engine'
 import { ATTENDANCE_CORRECTION_REQUEST_EVENT, ATTENDANCE_CORRECTION_RESULT_EVENT, getNotificationDefinition } from './notification-catalog'
@@ -187,6 +189,43 @@ describe('full report daily attendance', () => {
     expect(await loadFullReportAttendance(runtime.db, 's', 'class', [oldSemester, semester], null)).toEqual(await report())
     expect(await loadFullReportAttendance(runtime.db, 's', 'class', [oldSemester, semester], oldSemester))
       .toEqual({ hadir: 0, sakit: 0, izin: 0, alfa: 0, finalCount: 0 })
+  })
+  it('counts a Perizinan izin as Hadir and reports it in the full report', async () => {
+    sqlite.prepare("INSERT INTO izin_tidak_masuk_kelas VALUES ('s','2026-09-04','Pulang',NULL,NULL,'teacher',NULL)").run()
+    expect(await report()).toEqual({ hadir: 1, sakit: 0, izin: 0, alfa: 5, finalCount: 6 })
+    sqlite.exec('ALTER TABLE "user" ADD COLUMN nip TEXT; ALTER TABLE "user" ADD COLUMN signature_url TEXT;')
+    const fullReport = await loadFullStudentReport(runtime.db, 's')
+    const attendance = fullReport?.sections.find(section => section.id === 'kehadiran')
+    expect(attendance?.metrics).toContainEqual({ label: 'Ditetapkan Perizinan', value: '1', detail: 'hari' })
+    expect(attendance?.tables.find(table => table.title === 'Catatan Perizinan Siswa')?.rows).toEqual([['Pulang', '1', 'Hadir (izin resmi)']])
+    expect(attendance?.tables.find(table => table.title === 'Rekap per Bulan')?.rows).toEqual([
+      ['Agu 2026', '0', '0', '0', '1', '0%'],
+      ['Sep 2026', '1', '0', '0', '3', '25%'],
+      ['Okt 2026', '0', '0', '0', '1', '0%'],
+    ])
+  })
+  it('loads several historical students of one class and ignores days after today', async () => {
+    sqlite.exec(`
+      INSERT INTO siswa VALUES ('s2','new-class','lulus','Bima','456','002','L',NULL);
+      INSERT INTO riwayat_kelas VALUES ('s2','class','year','2026-07-01');
+      INSERT INTO absensi_siswa (siswa_id,penugasan_id,tanggal,status,jam_ke_mulai,jam_ke_selesai,diinput_oleh)
+        VALUES ('s2','math','2026-09-11','ALFA',1,2,'teacher');
+    `)
+    const days = await loadStudentsDailyAttendance(runtime.db, [
+      { id: 's', currentClassId: 'class' }, { id: 's2', currentClassId: 'new-class' },
+    ], [semester])
+    const first = summarizeStudentPeriodAttendance(days.get('s')!)
+    expect(first).toMatchObject({ alfa: 6, finalCount: 6, viaPerizinan: 0 })
+    // 16 hari Jumat 1 Jul–16 Okt; 6 berstatus akhir, sisanya belum ada input. Jumat setelah hari ini tidak dihitung.
+    expect(first.belumFinal).toBe(10)
+    expect(days.get('s')!.every(day => day.tanggal <= '2026-10-16')).toBe(true)
+    expect(summarizeStudentPeriodAttendance(days.get('s2')!)).toMatchObject({ alfa: 1, finalCount: 1 })
+  })
+  it('feeds the verification queue from the same final daily status', async () => {
+    sqlite.prepare("INSERT INTO izin_tidak_masuk_kelas VALUES ('s','2026-09-04','Pulang',NULL,NULL,'teacher',NULL)").run()
+    const queue = await loadVerificationQueue(runtime.db, undefined, 'class')
+    const attendance = queue?.students.find(student => student.id === 's')?.indicators.find(item => item.domain === 'kehadiran')
+    expect(attendance).toMatchObject({ level: 'kritis', actual: '16,7% (1/6 hari)' })
   })
 })
 

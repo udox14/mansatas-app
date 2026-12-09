@@ -908,6 +908,9 @@ export async function getAbsensiPerSiswa(siswaId: string, tglMulai: string, tglS
     }
   }
 
+  const rangeError = validateRange(tglMulai, tglSelesai)
+  if (rangeError) return { error: rangeError, data: [] }
+
   const result = await getFinalAttendanceForStudent(db, siswaId, tglMulai, tglSelesai)
   if (!result) return { error: 'Siswa tidak ditemukan', data: [] }
   const izinMap = await getIzinMapForClass(db, result.siswa.kelas_id, tglMulai, tglSelesai)

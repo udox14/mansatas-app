@@ -8,6 +8,7 @@ import { getSystemSetting, setSystemSetting } from '@/lib/system-settings'
 import { logActivity } from '@/lib/activity-log'
 import {
   DEFAULT_VERIFICATION_THRESHOLDS,
+  isAttendanceFormula,
   normalizeVerificationThresholds,
   VERIFICATION_SETTINGS_ID,
   type VerificationThresholds,
@@ -22,6 +23,8 @@ async function requireSuperAdmin() {
 }
 
 function validateSettings(input: VerificationThresholds) {
+  if (!Number.isFinite(Number(input.attendanceWarning)) || !Number.isFinite(Number(input.attendanceCritical))) return 'Ambang kehadiran harus berupa angka.'
+  if (!isAttendanceFormula(input.attendanceFormula)) return 'Rumus persentase kehadiran tidak dikenal.'
   if (input.attendanceCritical >= input.attendanceWarning) return 'Ambang kritis kehadiran harus lebih rendah daripada ambang perhatian.'
   if (input.attendanceCritical < 0 || input.attendanceWarning > 100) return 'Ambang kehadiran harus berada antara 0–100.'
   return null
@@ -30,7 +33,12 @@ function validateSettings(input: VerificationThresholds) {
 export async function saveVerificationSettings(input: VerificationThresholds) {
   const auth = await requireSuperAdmin()
   if (!auth) return { error: 'Hanya Super Admin yang dapat mengubah ambang indikator.' }
-  const candidate = { ...input, version: 1 as const }
+  const candidate: VerificationThresholds = {
+    version: 1,
+    attendanceWarning: Number(input?.attendanceWarning),
+    attendanceCritical: Number(input?.attendanceCritical),
+    attendanceFormula: input?.attendanceFormula,
+  }
   const error = validateSettings(candidate)
   if (error) return { error }
   const normalized = normalizeVerificationThresholds(candidate)

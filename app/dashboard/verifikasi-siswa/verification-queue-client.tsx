@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { saveVerificationSettings, resetVerificationSettings } from './actions'
-import { riskLabel, type RiskLevel, type VerificationThresholds } from './verification-core'
+import { ATTENDANCE_FORMULAS, ATTENDANCE_FORMULA_LABELS, riskLabel, type AttendanceFormula, type RiskLevel, type VerificationThresholds } from './verification-core'
 import type { VerificationQueueData, VerificationQueueStudent } from './verification-data'
 
 type RiskFilter = 'masalah' | RiskLevel | 'all'
@@ -54,7 +54,7 @@ export function VerificationQueueClient({ data, isSuperAdmin }: { data: Verifica
 
   return <>
     <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/35 dark:text-blue-200">
-      <strong>Indikator kondisi saat ini—bukan keputusan kenaikan kelas.</strong> Seluruh status dihitung ulang dari data terbaru untuk membantu verifikasi pimpinan.
+      <strong>Indikator kondisi saat ini—bukan keputusan kenaikan kelas.</strong> Status dihitung dari dua indikator: Kehadiran (status absen harian akhir, sama dengan rekap absensi) dan Kedisiplinan (pelanggaran terpublikasi dengan ambang Pengaturan Sanksi). BK, akademik, dan program lain ditampilkan di halaman siswa sebagai informasi.
     </div>
     <Card>
       <CardHeader className="gap-1 pb-4"><CardTitle className="text-base">Pilih konteks verifikasi</CardTitle><CardDescription>Pilih tahun ajaran dan satu kelas. Data siswa baru dimuat setelah kelas dipilih.</CardDescription></CardHeader>
@@ -108,7 +108,7 @@ export function VerificationQueueClient({ data, isSuperAdmin }: { data: Verifica
       <div className="divide-y divide-slate-100 dark:divide-slate-800">
         {students.map(student => <Link key={student.id} href={`/dashboard/verifikasi-siswa/${student.id}?tahun=${encodeURIComponent(data.selectedYear.name)}`} className="group grid gap-3 p-4 transition hover:bg-slate-50 dark:hover:bg-slate-900/60 md:grid-cols-[minmax(230px,1fr)_minmax(310px,1.4fr)_auto] md:items-center">
           <div className="flex min-w-0 items-center gap-3"><StudentPhoto student={student} /><div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">{student.name}</p><p className="truncate text-xs text-slate-500">{student.nisn} · {student.className} · {student.status}</p></div></div>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">{student.indicators.map(item => <Badge key={item.domain} title={`${item.reason} ${item.actual}`} variant="outline" className={`h-auto justify-start rounded-lg px-2 py-1.5 text-[10px] ${RISK_STYLE[item.level]}`}><span className="mr-1 capitalize opacity-70">{item.domain}:</span>{item.label}</Badge>)}</div>
+          <div className="grid grid-cols-2 gap-1.5">{student.indicators.map(item => <div key={item.domain} title={item.reason} className={`rounded-lg border px-2 py-1.5 text-[10px] ${RISK_STYLE[item.level]}`}><span className="block font-semibold capitalize">{item.domain}: {item.label}</span><span className="block truncate opacity-80">{item.actual}</span></div>)}</div>
           <div className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${RISK_STYLE[student.overall]}`}><RiskIcon level={student.overall} />{riskLabel(student.overall)}<ChevronRight className="h-4 w-4 transition group-hover:translate-x-0.5" /></div>
         </Link>)}
         {!students.length ? <div className="p-10 text-center text-sm text-slate-500">{risk === 'masalah' ? 'Tidak ada siswa berstatus Perlu Perhatian atau Kritis di kelas ini.' : 'Tidak ada siswa yang sesuai dengan filter.'}</div> : null}
@@ -124,7 +124,7 @@ function SettingsDialog({ open, onOpenChange, initial, updatedAt }: { open: bool
   const [draft, setDraft] = useState(initial)
   const [message, setMessage] = useState('')
   const [pending, startTransition] = useTransition()
-  const change = (key: keyof VerificationThresholds, value: string) => setDraft(current => ({ ...current, [key]: Number(value) }))
+  const change = (key: 'attendanceWarning' | 'attendanceCritical', value: string) => setDraft(current => ({ ...current, [key]: Number(value) }))
   const submit = (reset = false) => startTransition(async () => {
     const result = reset ? await resetVerificationSettings() : await saveVerificationSettings(draft)
     if (result.error) setMessage(result.error)
@@ -134,8 +134,15 @@ function SettingsDialog({ open, onOpenChange, initial, updatedAt }: { open: bool
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="text-xs font-semibold text-slate-600">Kehadiran perlu perhatian (%)<Input type="number" min="1" max="100" value={draft.attendanceWarning} onChange={e=>change('attendanceWarning',e.target.value)} className="mt-1" /></label>
       <label className="text-xs font-semibold text-slate-600">Kehadiran kritis (%)<Input type="number" min="0" max="99" value={draft.attendanceCritical} onChange={e=>change('attendanceCritical',e.target.value)} className="mt-1" /></label>
+      <div className="text-xs font-semibold text-slate-600 sm:col-span-2">Rumus persentase kehadiran
+        <Select value={draft.attendanceFormula} onValueChange={value => setDraft(current => ({ ...current, attendanceFormula: value as AttendanceFormula }))}>
+          <SelectTrigger className="mt-1" aria-label="Rumus persentase kehadiran"><SelectValue /></SelectTrigger>
+          <SelectContent>{ATTENDANCE_FORMULAS.map(item => <SelectItem key={item} value={item}>{ATTENDANCE_FORMULA_LABELS[item]}</SelectItem>)}</SelectContent>
+        </Select>
+        <p className="mt-1 font-normal text-slate-500">Dihitung dari status absen harian akhir. Ambang poin kedisiplinan mengikuti Pengaturan Sanksi (SP1 = perhatian, SP2 = kritis).</p>
+      </div>
     </div>
-    <p className="text-xs text-slate-500">Terakhir diperbarui: {updatedAt ? new Date(updatedAt).toLocaleString('id-ID') : 'Belum pernah; memakai default 90/80 dan 30%.'}</p>{message ? <p className="text-xs font-semibold text-blue-700">{message}</p> : null}
+    <p className="text-xs text-slate-500">Terakhir diperbarui: {updatedAt ? new Date(updatedAt).toLocaleString('id-ID') : 'Belum pernah; memakai default 90% / 80%, rumus Hadir ÷ hari terekap.'}</p>{message ? <p className="text-xs font-semibold text-blue-700">{message}</p> : null}
     <div className="flex justify-end gap-2"><Button variant="outline" disabled={pending} onClick={()=>submit(true)} className="gap-1.5"><RotateCcw className="h-4 w-4" />Reset</Button><Button disabled={pending} onClick={()=>submit(false)}>{pending?'Menyimpan...':'Simpan'}</Button></div>
   </DialogContent></Dialog>
 }

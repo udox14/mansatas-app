@@ -364,15 +364,17 @@ export function RekapAbsensiTab({ siswaId, siswa }: { siswaId: string; siswa?: {
                             <div className="flex flex-wrap gap-1 mt-1">
                               {day.sumberStatus && (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                  {day.sumberStatus === 'guru' ? 'Guru'
-                                    : day.sumberStatus === 'wali_kelas' ? 'Wali Kelas'
-                                    : day.sumberStatus === 'koreksi_wali_kelas' ? 'Koreksi Wali'
-                                    : 'Belum lengkap'}
+                                  {attendanceSourceLabel(day.sumberStatus)}
                                 </span>
                               )}
-                              {day.statusWaliKelas && (
+                              {day.statusWaliKelas && (day.sumberStatus === 'wali_kelas' || day.sumberStatus === 'koreksi_wali_kelas') && (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
-                                  Koreksi: {day.statusWaliKelas}
+                                  Keputusan wali: {attendanceStatusLabel(day.statusWaliKelas)}
+                                </span>
+                              )}
+                              {day.statusWaliKelas && day.sumberStatus !== 'wali_kelas' && day.sumberStatus !== 'koreksi_wali_kelas' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-50 text-slate-500 border border-slate-200">
+                                  Keputusan wali ({attendanceStatusLabel(day.statusWaliKelas)}) tidak dipakai
                                 </span>
                               )}
                             </div>

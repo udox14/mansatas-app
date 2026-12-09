@@ -18,6 +18,49 @@ export async function loadPublishedDisciplineTotals(db: D1Database, studentId?: 
   return Object.fromEntries(result.results.map(row => [row.siswa_id, row.total_poin]))
 }
 
+export type PublishedDisciplineRecord = {
+  siswa_id: string
+  tanggal: string
+  tahun_ajaran_id: string
+  nama_pelanggaran: string
+  kategori: string | null
+  poin: number
+}
+
+/**
+ * Pelanggaran yang sudah dipublikasikan (sama dengan dasar total poin Buku Induk),
+ * dengan nama/kategori/poin snapshot. Tanpa daftar tahun ajaran = seluruh riwayat.
+ */
+export async function loadPublishedDisciplineRecords(
+  db: D1Database,
+  studentIds: string[],
+  tahunAjaranIds?: string[],
+): Promise<PublishedDisciplineRecord[]> {
+  if (!studentIds.length || (tahunAjaranIds && !tahunAjaranIds.length)) return []
+  const records: PublishedDisciplineRecord[] = []
+  for (let i = 0; i < studentIds.length; i += 80) {
+    const part = studentIds.slice(i, i + 80)
+    const yearSql = tahunAjaranIds ? ` AND sp.tahun_ajaran_id IN (${tahunAjaranIds.map(() => '?').join(',')})` : ''
+    try {
+      const result = await db.prepare(`
+        SELECT sp.siswa_id, sp.tanggal, sp.tahun_ajaran_id,
+          COALESCE(sp.nama_pelanggaran_snapshot, mp.nama_pelanggaran, 'Pelanggaran tidak tersedia') AS nama_pelanggaran,
+          COALESCE(sp.kategori_snapshot, mp.kategori) AS kategori,
+          COALESCE(sp.poin_snapshot, mp.poin, 0) AS poin
+        FROM siswa_pelanggaran sp
+        LEFT JOIN master_pelanggaran mp ON sp.master_pelanggaran_id = mp.id
+        WHERE sp.publication_status = 'published'
+          AND sp.siswa_id IN (${part.map(() => '?').join(',')})${yearSql}
+        ORDER BY sp.tanggal DESC
+      `).bind(...part, ...(tahunAjaranIds || [])).all<PublishedDisciplineRecord>()
+      records.push(...(result.results || []).map(row => ({ ...row, poin: Number(row.poin) || 0 })))
+    } catch {
+      // Skema lama tanpa kolom snapshot/publikasi: jangan tampilkan angka yang tidak sahih.
+    }
+  }
+  return records
+}
+
 type DisciplineHistoryRow = {
   id: string
   tanggal: string
