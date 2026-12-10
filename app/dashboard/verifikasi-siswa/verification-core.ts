@@ -13,22 +13,19 @@ export const VERIFICATION_SETTINGS_ID = 'student_verification_thresholds_v1'
 export type RiskLevel = 'aman' | 'perhatian' | 'kritis'
 
 /**
- * Rumus persentase kehadiran indikator (berbasis status harian final):
- * - hadir: Hadir ÷ hari terekap (Sakit, Izin, Alfa mengurangi) — sama dengan Full Report.
- * - tanpa_alfa: (Hadir + Sakit + Izin) ÷ hari terekap (hanya Alfa yang mengurangi).
+ * Ambang indikator Kehadiran (diatur Super Admin) berbasis JUMLAH HARI ALFA
+ * (tidak hadir tanpa keterangan) dari status absen harian akhir.
+ * Sakit dan Izin tidak menurunkan status. Persentase kehadiran
+ * (Hadir ÷ hari terekap, sama dengan rekap absensi/Full Report) hanya informasi.
+ *
+ * Versi 1 (ambang persen) sudah tidak dipakai; nilai tersimpan versi 1 jatuh ke default.
  */
-export const ATTENDANCE_FORMULAS = ['hadir', 'tanpa_alfa'] as const
-export type AttendanceFormula = typeof ATTENDANCE_FORMULAS[number]
-export const ATTENDANCE_FORMULA_LABELS: Record<AttendanceFormula, string> = {
-  hadir: 'Hadir ÷ hari terekap (Sakit, Izin, Alfa mengurangi)',
-  tanpa_alfa: 'Hanya Alfa yang mengurangi',
-}
-
 export type VerificationThresholds = {
-  version: 1
-  attendanceWarning: number
-  attendanceCritical: number
-  attendanceFormula: AttendanceFormula
+  version: 2
+  /** Perlu Perhatian bila hari Alfa ≥ nilai ini. */
+  alfaWarning: number
+  /** Kritis bila hari Alfa ≥ nilai ini. */
+  alfaCritical: number
 }
 
 export type DomainIndicator = {
@@ -38,37 +35,39 @@ export type DomainIndicator = {
   reason: string
   actual: string
   threshold: string
+  /** Belum ada data untuk dinilai; tidak dihitung sebagai masalah. */
+  noData?: boolean
 }
 
 export const DEFAULT_VERIFICATION_THRESHOLDS: VerificationThresholds = {
-  version: 1,
-  attendanceWarning: 90,
-  attendanceCritical: 80,
-  attendanceFormula: 'hadir',
+  version: 2,
+  alfaWarning: 3,
+  alfaCritical: 6,
 }
+
+export const MAX_ALFA_THRESHOLD = 365
 
 const RISK_WEIGHT: Record<RiskLevel, number> = { aman: 0, perhatian: 1, kritis: 2 }
 
-export function isAttendanceFormula(value: unknown): value is AttendanceFormula {
-  return (ATTENDANCE_FORMULAS as readonly unknown[]).includes(value)
+function isWholeDay(value: number) {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_ALFA_THRESHOLD
+}
+
+/** Pesan galat validasi ambang, atau null bila sah. Dipakai server action. */
+export function validateVerificationThresholds(input: { alfaWarning: unknown; alfaCritical: unknown }) {
+  const warning = Number(input.alfaWarning)
+  const critical = Number(input.alfaCritical)
+  if (!isWholeDay(warning) || !isWholeDay(critical)) return `Ambang Alfa harus bilangan bulat 1–${MAX_ALFA_THRESHOLD} hari.`
+  if (critical <= warning) return 'Ambang Kritis harus lebih besar daripada ambang Perlu Perhatian.'
+  return null
 }
 
 export function normalizeVerificationThresholds(value: unknown): VerificationThresholds {
   const source = value && typeof value === 'object' ? value as Partial<VerificationThresholds> : {}
-  const warning = Number(source.attendanceWarning)
-  const critical = Number(source.attendanceCritical)
-  if (
-    source.version !== 1 ||
-    !Number.isFinite(warning) || !Number.isFinite(critical) ||
-    critical < 0 || critical > 100 || warning < 0 || warning > 100 || critical >= warning
-  ) return { ...DEFAULT_VERIFICATION_THRESHOLDS }
-  return {
-    version: 1,
-    attendanceWarning: warning,
-    attendanceCritical: critical,
-    // Setting lama (sebelum rumus dapat dipilih) memakai rumus default.
-    attendanceFormula: isAttendanceFormula(source.attendanceFormula) ? source.attendanceFormula : DEFAULT_VERIFICATION_THRESHOLDS.attendanceFormula,
+  if (source.version !== 2 || validateVerificationThresholds({ alfaWarning: source.alfaWarning, alfaCritical: source.alfaCritical })) {
+    return { ...DEFAULT_VERIFICATION_THRESHOLDS }
   }
+  return { version: 2, alfaWarning: Number(source.alfaWarning), alfaCritical: Number(source.alfaCritical) }
 }
 
 export function parseVerificationThresholds(raw?: string | null): VerificationThresholds {
@@ -83,28 +82,29 @@ export function worstRisk(indicators: DomainIndicator[]): RiskLevel {
 
 export type DailyAttendanceCounts = { hadir: number; sakit: number; izin: number; alfa: number; finalCount: number }
 
-/** Jumlah hari yang dihitung "hadir" menurut rumus yang dipilih. */
-export function attendancePresentDays(counts: DailyAttendanceCounts, formula: AttendanceFormula) {
-  return formula === 'tanpa_alfa' ? counts.hadir + counts.sakit + counts.izin : counts.hadir
+/** Persentase kehadiran informatif: Hadir ÷ hari terekap (sama dengan rekap absensi & Full Report). */
+export function attendancePercentage(counts: DailyAttendanceCounts) {
+  return counts.finalCount > 0 ? counts.hadir / counts.finalCount * 100 : null
 }
 
-export function attendancePercentage(counts: DailyAttendanceCounts, formula: AttendanceFormula) {
-  return counts.finalCount > 0 ? attendancePresentDays(counts, formula) / counts.finalCount * 100 : null
+export function attendanceThresholdText(settings: VerificationThresholds) {
+  return `Perlu Perhatian: Alfa ${settings.alfaWarning} hari atau lebih · Kritis: Alfa ${settings.alfaCritical} hari atau lebih`
 }
 
 export function attendanceIndicator(counts: DailyAttendanceCounts, settings: VerificationThresholds): DomainIndicator {
-  const threshold = `Perhatian <${settings.attendanceWarning}% · Kritis <${settings.attendanceCritical}% · ${ATTENDANCE_FORMULA_LABELS[settings.attendanceFormula]}`
-  const percentage = attendancePercentage(counts, settings.attendanceFormula)
-  if (percentage === null) return {
-    domain: 'kehadiran', level: 'perhatian', label: 'Perlu Perhatian',
-    reason: 'Belum ada hari dengan status kehadiran akhir pada periode ini.', actual: '0 hari terekap', threshold,
+  const threshold = attendanceThresholdText(settings)
+  if (counts.finalCount <= 0) return {
+    domain: 'kehadiran', level: 'aman', label: 'Belum ada data', noData: true,
+    reason: 'Belum ada hari dengan status kehadiran akhir pada periode ini.', actual: 'Belum ada hari terekap', threshold,
   }
-  const present = attendancePresentDays(counts, settings.attendanceFormula)
-  const level: RiskLevel = percentage < settings.attendanceCritical ? 'kritis' : percentage < settings.attendanceWarning ? 'perhatian' : 'aman'
+  const level: RiskLevel = counts.alfa >= settings.alfaCritical ? 'kritis' : counts.alfa >= settings.alfaWarning ? 'perhatian' : 'aman'
+  const percentage = attendancePercentage(counts)!
   return {
     domain: 'kehadiran', level, label: riskLabel(level),
-    reason: level === 'aman' ? 'Persentase kehadiran memenuhi ambang.' : `Persentase kehadiran berada di bawah ambang ${level === 'kritis' ? 'kritis' : 'perhatian'}.`,
-    actual: `${formatPercent(percentage)} (${present}/${counts.finalCount} hari)`,
+    reason: counts.alfa === 0
+      ? 'Tidak ada hari Alfa (tanpa keterangan).'
+      : `${counts.alfa} hari Alfa (tanpa keterangan)${level === 'aman' ? ', masih di bawah ambang.' : '.'}`,
+    actual: `Alfa ${counts.alfa} hari · kehadiran ${formatPercent(percentage)} (${counts.hadir}/${counts.finalCount} hari)`,
     threshold,
   }
 }
@@ -113,11 +113,19 @@ export function attendanceIndicator(counts: DailyAttendanceCounts, settings: Ver
 export type DisciplineThresholds = { perhatian: number; kritis: number }
 export const DEFAULT_DISCIPLINE_THRESHOLDS: DisciplineThresholds = { perhatian: 100, kritis: 150 }
 
-export function disciplineThresholdsFromSanksi(list: Array<{ poin_minimal: number | string | null }>): DisciplineThresholds {
-  const points = list.map(item => Number(item.poin_minimal)).filter(Number.isFinite).sort((a, b) => a - b)
-  const perhatian = points[0] ?? DEFAULT_DISCIPLINE_THRESHOLDS.perhatian
-  const kritis = points[1] ?? Math.max(perhatian + 1, DEFAULT_DISCIPLINE_THRESHOLDS.kritis)
-  return { perhatian, kritis: Math.max(kritis, perhatian) }
+/**
+ * Cari SP1 dan SP2 berdasarkan NAMA sanksi (sama seperti modul SP), bukan urutan
+ * poin termurah. Bila nama tidak dikenali, jatuh ke urutan poin lalu ke default.
+ */
+export function disciplineThresholdsFromSanksi(list: Array<{ nama?: string | null; poin_minimal: number | string | null }>): DisciplineThresholds {
+  const valid = list
+    .filter(item => item.poin_minimal !== null && item.poin_minimal !== '' && Number.isFinite(Number(item.poin_minimal)))
+    .map(item => ({ level: spLevel(item.nama), poin: Number(item.poin_minimal) }))
+  const byName = (level: number) => valid.filter(item => item.level === level).map(item => item.poin).sort((a, b) => a - b)[0]
+  const sorted = valid.map(item => item.poin).sort((a, b) => a - b)
+  const perhatian = byName(1) ?? sorted[0] ?? DEFAULT_DISCIPLINE_THRESHOLDS.perhatian
+  const kritis = byName(2) ?? sorted.find(poin => poin > perhatian) ?? Math.max(perhatian + 1, DEFAULT_DISCIPLINE_THRESHOLDS.kritis)
+  return { perhatian, kritis: Math.max(kritis, perhatian + 1) }
 }
 
 /** Level SP tertinggi (0 bila tidak ada) dari nilai seperti 'sp1', 'SP 2'. */
@@ -126,17 +134,27 @@ export function spLevel(value: unknown) {
   return match ? Number(match[1]) : 0
 }
 
+export function disciplineThresholdText(thresholds: DisciplineThresholds) {
+  return `Perlu Perhatian: ${thresholds.perhatian} poin (batas SP1) atau sudah SP1 · Kritis: ${thresholds.kritis} poin (batas SP2) atau sudah SP2/SP3`
+}
+
+/**
+ * Indikator Kedisiplinan memakai poin AKUMULASI seluruh pelanggaran terpublikasi
+ * (sama dengan dasar penetapan sanksi di modul Kedisiplinan/SP) dan SP tertinggi
+ * yang pernah terbit.
+ */
 export function disciplineIndicator(points: number, highestSp: number, thresholds: DisciplineThresholds = DEFAULT_DISCIPLINE_THRESHOLDS): DomainIndicator {
-  const level: RiskLevel = points >= thresholds.kritis || highestSp >= 2
-    ? 'kritis'
-    : points >= thresholds.perhatian || highestSp >= 1 ? 'perhatian' : 'aman'
+  const byPoints: RiskLevel = points >= thresholds.kritis ? 'kritis' : points >= thresholds.perhatian ? 'perhatian' : 'aman'
+  const bySp: RiskLevel = highestSp >= 2 ? 'kritis' : highestSp >= 1 ? 'perhatian' : 'aman'
+  const level = RISK_WEIGHT[bySp] > RISK_WEIGHT[byPoints] ? bySp : byPoints
+  const reasons: string[] = []
+  if (points > 0) reasons.push(`Akumulasi ${points} poin pelanggaran`)
+  if (highestSp > 0) reasons.push(`SP${highestSp} sudah diterbitkan`)
   return {
     domain: 'kedisiplinan', level, label: riskLabel(level),
-    reason: highestSp > 0
-      ? `SP${highestSp} diterbitkan pada periode ini.`
-      : points > 0 ? `Akumulasi ${points} poin pelanggaran.` : 'Tidak ada poin pelanggaran pada periode ini.',
-    actual: `${points} poin${highestSp ? ` · SP${highestSp}` : ''}`,
-    threshold: `Perhatian ≥${thresholds.perhatian} poin atau SP1 · Kritis ≥${thresholds.kritis} poin atau SP2/SP3`,
+    reason: reasons.length ? `${reasons.join('; ')}.` : 'Belum ada poin pelanggaran.',
+    actual: `${points} poin akumulasi${highestSp ? ` · SP${highestSp}` : ''}`,
+    threshold: disciplineThresholdText(thresholds),
   }
 }
 

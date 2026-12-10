@@ -10,6 +10,7 @@ import {
   parseVerificationThresholds,
   spLevel,
   summarizeRdmAcademic,
+  validateVerificationThresholds,
   hasGlobalVerificationScope,
   VERIFICATION_GLOBAL_ROLES,
   worstRisk,
@@ -27,46 +28,56 @@ describe('student verification access and settings', () => {
 
   it('falls back when persisted settings are malformed', () => {
     expect(parseVerificationThresholds('{broken')).toEqual(DEFAULT_VERIFICATION_THRESHOLDS)
-    expect(normalizeVerificationThresholds({ version: 1, attendanceWarning: 70, attendanceCritical: 80 }))
-      .toEqual(DEFAULT_VERIFICATION_THRESHOLDS)
+    expect(normalizeVerificationThresholds({ version: 2, alfaWarning: 6, alfaCritical: 3 })).toEqual(DEFAULT_VERIFICATION_THRESHOLDS)
+    expect(normalizeVerificationThresholds({ version: 2, alfaWarning: 2.5, alfaCritical: 6 })).toEqual(DEFAULT_VERIFICATION_THRESHOLDS)
   })
 
-  it('keeps settings saved before the formula option and defaults their formula', () => {
-    expect(parseVerificationThresholds(JSON.stringify({ version: 1, attendanceWarning: 85, attendanceCritical: 70 })))
-      .toEqual({ version: 1, attendanceWarning: 85, attendanceCritical: 70, attendanceFormula: 'hadir' })
-    expect(normalizeVerificationThresholds({ version: 1, attendanceWarning: 85, attendanceCritical: 70, attendanceFormula: 'tanpa_alfa' }).attendanceFormula)
-      .toBe('tanpa_alfa')
-    expect(normalizeVerificationThresholds({ version: 1, attendanceWarning: 85, attendanceCritical: 70, attendanceFormula: 'lain' }).attendanceFormula)
-      .toBe('hadir')
+  it('drops legacy percent-based settings (v1) to the Alfa defaults', () => {
+    expect(parseVerificationThresholds(JSON.stringify({ version: 1, attendanceWarning: 85, attendanceCritical: 70, attendanceFormula: 'hadir' })))
+      .toEqual({ version: 2, alfaWarning: 3, alfaCritical: 6 })
+    expect(normalizeVerificationThresholds({ version: 2, alfaWarning: 5, alfaCritical: 10 })).toEqual({ version: 2, alfaWarning: 5, alfaCritical: 10 })
+  })
+
+  it('validates Alfa thresholds at the server', () => {
+    expect(validateVerificationThresholds({ alfaWarning: 3, alfaCritical: 6 })).toBeNull()
+    expect(validateVerificationThresholds({ alfaWarning: 6, alfaCritical: 6 })).toMatch(/lebih besar/)
+    expect(validateVerificationThresholds({ alfaWarning: 0, alfaCritical: 6 })).toMatch(/bilangan bulat/)
+    expect(validateVerificationThresholds({ alfaWarning: 'x', alfaCritical: 6 })).toMatch(/bilangan bulat/)
   })
 })
 
 describe('attendance indicator from final daily status', () => {
-  it('uses the balanced attendance thresholds on final days', () => {
-    expect(attendanceIndicator(days(95, 0, 0, 5), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('aman')
-    expect(attendanceIndicator(days(85, 0, 0, 15), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('perhatian')
-    expect(attendanceIndicator(days(79, 0, 0, 21), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('kritis')
-    expect(attendanceIndicator(days(95, 0, 0, 5), DEFAULT_VERIFICATION_THRESHOLDS).actual).toBe('95% (95/100 hari)')
+  it('uses Alfa days, not the attendance percentage', () => {
+    expect(attendanceIndicator(days(95, 0, 0, 2), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('aman')
+    expect(attendanceIndicator(days(95, 0, 0, 3), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('perhatian')
+    expect(attendanceIndicator(days(95, 0, 0, 5), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('perhatian')
+    expect(attendanceIndicator(days(95, 0, 0, 6), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('kritis')
+    expect(attendanceIndicator(days(95, 0, 0, 5), DEFAULT_VERIFICATION_THRESHOLDS).actual).toBe('Alfa 5 hari · kehadiran 95% (95/100 hari)')
   })
 
-  it('lets sakit and izin reduce attendance only with the default formula', () => {
-    const counts = days(80, 10, 5, 5)
-    expect(attendancePercentage(counts, 'hadir')).toBe(80)
-    expect(attendancePercentage(counts, 'tanpa_alfa')).toBe(95)
-    expect(attendanceIndicator(counts, DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('perhatian')
-    expect(attendanceIndicator(counts, { ...DEFAULT_VERIFICATION_THRESHOLDS, attendanceFormula: 'tanpa_alfa' }).level).toBe('aman')
+  it('never penalizes sakit or izin, even early in the year', () => {
+    expect(attendanceIndicator(days(8, 2, 0, 0), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('aman')
+    expect(attendanceIndicator(days(60, 30, 10, 0), DEFAULT_VERIFICATION_THRESHOLDS).level).toBe('aman')
+    expect(attendancePercentage(days(80, 10, 5, 5))).toBe(80)
   })
 
-  it('asks for attention when no day has a final status', () => {
+  it('honours custom thresholds', () => {
+    const settings = { version: 2 as const, alfaWarning: 1, alfaCritical: 2 }
+    expect(attendanceIndicator(days(10, 0, 0, 1), settings).level).toBe('perhatian')
+    expect(attendanceIndicator(days(10, 0, 0, 2), settings).level).toBe('kritis')
+  })
+
+  it('does not flag a student without any final day', () => {
     const indicator = attendanceIndicator(days(0), DEFAULT_VERIFICATION_THRESHOLDS)
-    expect(indicator.level).toBe('perhatian')
-    expect(indicator.actual).toBe('0 hari terekap')
+    expect(indicator.level).toBe('aman')
+    expect(indicator.noData).toBe(true)
+    expect(indicator.label).toBe('Belum ada data')
   })
 })
 
 describe('discipline indicator from sanction settings', () => {
   const thresholds = disciplineThresholdsFromSanksi([
-    { poin_minimal: 200 }, { poin_minimal: 100 }, { poin_minimal: 150 },
+    { nama: 'SP3', poin_minimal: 200 }, { nama: 'SP1', poin_minimal: 100 }, { nama: 'SP2', poin_minimal: 150 },
   ])
 
   it('maps SP1 to attention and SP2 to critical', () => {
@@ -76,20 +87,29 @@ describe('discipline indicator from sanction settings', () => {
     expect(disciplineIndicator(150, 0, thresholds).level).toBe('kritis')
   })
 
+  it('finds SP1/SP2 by name, not by the cheapest sanction', () => {
+    expect(disciplineThresholdsFromSanksi([
+      { nama: 'Teguran lisan', poin_minimal: 25 }, { nama: 'Panggilan orang tua', poin_minimal: 50 },
+      { nama: 'SP 1', poin_minimal: 100 }, { nama: 'SP 2', poin_minimal: 150 }, { nama: 'SP 3', poin_minimal: 200 },
+    ])).toEqual({ perhatian: 100, kritis: 150 })
+  })
+
   it('escalates on issued warning letters regardless of points', () => {
     expect(disciplineIndicator(10, spLevel('sp1'), thresholds).level).toBe('perhatian')
     expect(disciplineIndicator(10, spLevel('SP 2'), thresholds).level).toBe('kritis')
     expect(disciplineIndicator(0, spLevel('sp3'), thresholds).level).toBe('kritis')
+    expect(disciplineIndicator(150, spLevel('sp1'), thresholds).level).toBe('kritis')
     expect(spLevel(null)).toBe(0)
   })
 
-  it('falls back to default sanction points when none are configured', () => {
+  it('falls back to point order or defaults when names are unknown', () => {
     expect(disciplineThresholdsFromSanksi([])).toEqual({ perhatian: 100, kritis: 150 })
     expect(disciplineThresholdsFromSanksi([{ poin_minimal: 60 }])).toEqual({ perhatian: 60, kritis: 150 })
+    expect(disciplineThresholdsFromSanksi([{ nama: 'A', poin_minimal: 80 }, { nama: 'B', poin_minimal: 120 }])).toEqual({ perhatian: 80, kritis: 120 })
   })
 
   it('selects the worst domain without producing a promotion verdict', () => {
-    const indicators = [attendanceIndicator(days(95, 0, 0, 5), DEFAULT_VERIFICATION_THRESHOLDS), disciplineIndicator(150, 0, thresholds)]
+    const indicators = [attendanceIndicator(days(95, 0, 0, 0), DEFAULT_VERIFICATION_THRESHOLDS), disciplineIndicator(150, 0, thresholds)]
     expect(worstRisk(indicators)).toBe('kritis')
   })
 })

@@ -225,7 +225,20 @@ describe('full report daily attendance', () => {
     sqlite.prepare("INSERT INTO izin_tidak_masuk_kelas VALUES ('s','2026-09-04','Pulang',NULL,NULL,'teacher',NULL)").run()
     const queue = await loadVerificationQueue(runtime.db, undefined, 'class')
     const attendance = queue?.students.find(student => student.id === 's')?.indicators.find(item => item.domain === 'kehadiran')
-    expect(attendance).toMatchObject({ level: 'kritis', actual: '16,7% (1/6 hari)' })
+    expect(attendance).toMatchObject({ level: 'perhatian', actual: 'Alfa 5 hari · kehadiran 16,7% (1/6 hari)' })
+  })
+  it('builds the active-year roster from the Kelas module, not stale class history', async () => {
+    sqlite.exec(`
+      INSERT INTO kelas VALUES ('other-class',10,'2','A',NULL,NULL);
+      INSERT INTO siswa VALUES ('moved','class','aktif','Citra','789','003','P',NULL);
+      INSERT INTO siswa VALUES ('gone','class','lulus','Dodi','790','004','L',NULL);
+      INSERT INTO riwayat_kelas VALUES ('moved','other-class','year','2026-07-01');
+    `)
+    const queue = await loadVerificationQueue(runtime.db, undefined, 'class')
+    expect(queue?.students.map(student => student.id).sort()).toEqual(['moved', 's'])
+    expect(queue?.students.find(student => student.id === 'moved')?.className).toBe('10-1 A')
+    expect((await loadVerificationQueue(runtime.db, undefined, 'other-class'))?.students).toEqual([])
+    expect(queue?.classes.map(item => item.id)).toEqual(['class', 'other-class'])
   })
 })
 

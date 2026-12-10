@@ -11,10 +11,12 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { saveVerificationSettings, resetVerificationSettings } from './actions'
-import { ATTENDANCE_FORMULAS, ATTENDANCE_FORMULA_LABELS, riskLabel, type AttendanceFormula, type RiskLevel, type VerificationThresholds } from './verification-core'
+import { MAX_ALFA_THRESHOLD, riskLabel, type DisciplineThresholds, type RiskLevel, type VerificationThresholds } from './verification-core'
 import type { VerificationQueueData, VerificationQueueStudent } from './verification-data'
 
 type RiskFilter = 'masalah' | RiskLevel | 'all'
+
+const NO_DATA_STYLE = 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
 
 const RISK_STYLE: Record<RiskLevel, string> = {
   aman: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300',
@@ -53,9 +55,7 @@ export function VerificationQueueClient({ data, isSuperAdmin }: { data: Verifica
   }), [data.students, search, risk])
 
   return <>
-    <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/35 dark:text-blue-200">
-      <strong>Indikator kondisi saat ini—bukan keputusan kenaikan kelas.</strong> Status dihitung dari dua indikator: Kehadiran (status absen harian akhir, sama dengan rekap absensi) dan Kedisiplinan (pelanggaran terpublikasi dengan ambang Pengaturan Sanksi). BK, akademik, dan program lain ditampilkan di halaman siswa sebagai informasi.
-    </div>
+    <ThresholdGuide settings={data.settings} discipline={data.disciplineThresholds} />
     <Card>
       <CardHeader className="gap-1 pb-4"><CardTitle className="text-base">Pilih konteks verifikasi</CardTitle><CardDescription>Pilih tahun ajaran dan satu kelas. Data siswa baru dimuat setelah kelas dipilih.</CardDescription></CardHeader>
       <CardContent className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -108,41 +108,52 @@ export function VerificationQueueClient({ data, isSuperAdmin }: { data: Verifica
       <div className="divide-y divide-slate-100 dark:divide-slate-800">
         {students.map(student => <Link key={student.id} href={`/dashboard/verifikasi-siswa/${student.id}?tahun=${encodeURIComponent(data.selectedYear.name)}`} className="group grid gap-3 p-4 transition hover:bg-slate-50 dark:hover:bg-slate-900/60 md:grid-cols-[minmax(230px,1fr)_minmax(310px,1.4fr)_auto] md:items-center">
           <div className="flex min-w-0 items-center gap-3"><StudentPhoto student={student} /><div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">{student.name}</p><p className="truncate text-xs text-slate-500">{student.nisn} · {student.className} · {student.status}</p></div></div>
-          <div className="grid grid-cols-2 gap-1.5">{student.indicators.map(item => <div key={item.domain} title={item.reason} className={`rounded-lg border px-2 py-1.5 text-[10px] ${RISK_STYLE[item.level]}`}><span className="block font-semibold capitalize">{item.domain}: {item.label}</span><span className="block truncate opacity-80">{item.actual}</span></div>)}</div>
+          <div className="grid grid-cols-2 gap-1.5">{student.indicators.map(item => <div key={item.domain} title={item.reason} className={`rounded-lg border px-2 py-1.5 text-[10px] ${item.noData ? NO_DATA_STYLE : RISK_STYLE[item.level]}`}><span className="block font-semibold capitalize">{item.domain}: {item.label}</span><span className="block truncate opacity-80">{item.actual}</span></div>)}</div>
           <div className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${RISK_STYLE[student.overall]}`}><RiskIcon level={student.overall} />{riskLabel(student.overall)}<ChevronRight className="h-4 w-4 transition group-hover:translate-x-0.5" /></div>
         </Link>)}
         {!students.length ? <div className="p-10 text-center text-sm text-slate-500">{risk === 'masalah' ? 'Tidak ada siswa berstatus Perlu Perhatian atau Kritis di kelas ini.' : 'Tidak ada siswa yang sesuai dengan filter.'}</div> : null}
       </div>
     </Card>
     </> : null}
-    {isSuperAdmin ? <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initial={data.settings} updatedAt={data.settingsUpdatedAt} /> : null}
+    {isSuperAdmin ? <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initial={data.settings} discipline={data.disciplineThresholds} updatedAt={data.settingsUpdatedAt} /> : null}
   </>
 }
 
-function SettingsDialog({ open, onOpenChange, initial, updatedAt }: { open: boolean; onOpenChange: (open: boolean) => void; initial: VerificationThresholds; updatedAt: string | null }) {
+/** Penjelasan ambang dalam bahasa sederhana: kapan siswa Perlu Perhatian dan kapan Kritis. */
+function ThresholdGuide({ settings, discipline }: { settings: VerificationThresholds; discipline: DisciplineThresholds }) {
+  return <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-950">
+    <p className="text-slate-700 dark:text-slate-200"><strong>Cara status ditentukan.</strong> Status diambil dari indikator terburuk antara Kehadiran dan Kedisiplinan. Ini indikator kondisi, bukan keputusan kenaikan kelas.</p>
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full min-w-[520px] text-left text-xs">
+        <thead className="text-slate-500"><tr><th className="py-1 pr-3 font-medium">Indikator</th><th className="py-1 pr-3 font-medium text-amber-700 dark:text-amber-300">Perlu Perhatian</th><th className="py-1 font-medium text-rose-700 dark:text-rose-300">Kritis</th></tr></thead>
+        <tbody className="text-slate-700 dark:text-slate-200">
+          <tr className="border-t border-slate-100 dark:border-slate-800"><td className="py-1.5 pr-3">Kehadiran: hari Alfa (tanpa keterangan) tahun ajaran ini</td><td className="py-1.5 pr-3">{settings.alfaWarning}–{settings.alfaCritical - 1} hari</td><td className="py-1.5">{settings.alfaCritical} hari atau lebih</td></tr>
+          <tr className="border-t border-slate-100 dark:border-slate-800"><td className="py-1.5 pr-3">Kedisiplinan: poin akumulasi pelanggaran</td><td className="py-1.5 pr-3">{discipline.perhatian}–{discipline.kritis - 1} poin, atau sudah SP1</td><td className="py-1.5">{discipline.kritis} poin atau lebih, atau sudah SP2/SP3</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p className="mt-2 text-xs text-slate-500">Sakit dan Izin tidak menurunkan status. Batas poin mengikuti Pengaturan Sanksi (SP1 dan SP2). BK, akademik, dan program lain hanya informasi di halaman siswa.</p>
+  </div>
+}
+
+function SettingsDialog({ open, onOpenChange, initial, discipline, updatedAt }: { open: boolean; onOpenChange: (open: boolean) => void; initial: VerificationThresholds; discipline: DisciplineThresholds; updatedAt: string | null }) {
   const router = useRouter()
   const [draft, setDraft] = useState(initial)
   const [message, setMessage] = useState('')
   const [pending, startTransition] = useTransition()
-  const change = (key: 'attendanceWarning' | 'attendanceCritical', value: string) => setDraft(current => ({ ...current, [key]: Number(value) }))
+  const change = (key: 'alfaWarning' | 'alfaCritical', value: string) => setDraft(current => ({ ...current, [key]: Number(value) }))
   const submit = (reset = false) => startTransition(async () => {
     const result = reset ? await resetVerificationSettings() : await saveVerificationSettings(draft)
     if (result.error) setMessage(result.error)
     else { setMessage(reset ? 'Ambang dikembalikan ke default.' : 'Ambang berhasil disimpan.'); if (result.settings) setDraft(result.settings); router.refresh() }
   })
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle>Ambang indikator verifikasi</DialogTitle><DialogDescription>Pengaturan ini memengaruhi label kondisi, bukan menetapkan keputusan kenaikan.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle>Ambang indikator Kehadiran</DialogTitle><DialogDescription>Berapa hari Alfa (tidak hadir tanpa keterangan) dalam satu tahun ajaran sampai siswa ditandai. Sakit dan Izin tidak dihitung.</DialogDescription></DialogHeader>
     <div className="grid gap-4 sm:grid-cols-2">
-      <label className="text-xs font-semibold text-slate-600">Kehadiran perlu perhatian (%)<Input type="number" min="1" max="100" value={draft.attendanceWarning} onChange={e=>change('attendanceWarning',e.target.value)} className="mt-1" /></label>
-      <label className="text-xs font-semibold text-slate-600">Kehadiran kritis (%)<Input type="number" min="0" max="99" value={draft.attendanceCritical} onChange={e=>change('attendanceCritical',e.target.value)} className="mt-1" /></label>
-      <div className="text-xs font-semibold text-slate-600 sm:col-span-2">Rumus persentase kehadiran
-        <Select value={draft.attendanceFormula} onValueChange={value => setDraft(current => ({ ...current, attendanceFormula: value as AttendanceFormula }))}>
-          <SelectTrigger className="mt-1" aria-label="Rumus persentase kehadiran"><SelectValue /></SelectTrigger>
-          <SelectContent>{ATTENDANCE_FORMULAS.map(item => <SelectItem key={item} value={item}>{ATTENDANCE_FORMULA_LABELS[item]}</SelectItem>)}</SelectContent>
-        </Select>
-        <p className="mt-1 font-normal text-slate-500">Dihitung dari status absen harian akhir. Ambang poin kedisiplinan mengikuti Pengaturan Sanksi (SP1 = perhatian, SP2 = kritis).</p>
-      </div>
+      <label className="text-xs font-semibold text-slate-600">Perlu Perhatian mulai (hari Alfa)<Input type="number" min="1" max={MAX_ALFA_THRESHOLD} step="1" value={draft.alfaWarning} onChange={e=>change('alfaWarning',e.target.value)} className="mt-1" /></label>
+      <label className="text-xs font-semibold text-slate-600">Kritis mulai (hari Alfa)<Input type="number" min="2" max={MAX_ALFA_THRESHOLD} step="1" value={draft.alfaCritical} onChange={e=>change('alfaCritical',e.target.value)} className="mt-1" /></label>
     </div>
-    <p className="text-xs text-slate-500">Terakhir diperbarui: {updatedAt ? new Date(updatedAt).toLocaleString('id-ID') : 'Belum pernah; memakai default 90% / 80%, rumus Hadir ÷ hari terekap.'}</p>{message ? <p className="text-xs font-semibold text-blue-700">{message}</p> : null}
+    <p className="text-xs text-slate-500">Contoh dengan angka di atas: Alfa {draft.alfaWarning} hari → Perlu Perhatian, Alfa {draft.alfaCritical} hari → Kritis. Kedisiplinan tidak diatur di sini: Perlu Perhatian mulai {discipline.perhatian} poin (SP1), Kritis mulai {discipline.kritis} poin (SP2), mengikuti Pengaturan Sanksi.</p>
+    <p className="text-xs text-slate-500">Terakhir diperbarui: {updatedAt ? new Date(updatedAt).toLocaleString('id-ID') : 'Belum pernah; memakai default 3 / 6 hari Alfa.'}</p>{message ? <p className="text-xs font-semibold text-blue-700">{message}</p> : null}
     <div className="flex justify-end gap-2"><Button variant="outline" disabled={pending} onClick={()=>submit(true)} className="gap-1.5"><RotateCcw className="h-4 w-4" />Reset</Button><Button disabled={pending} onClick={()=>submit(false)}>{pending?'Menyimpan...':'Simpan'}</Button></div>
   </DialogContent></Dialog>
 }

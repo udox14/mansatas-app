@@ -24,6 +24,11 @@ const RISK_STYLE: Record<RiskLevel, string> = {
   perhatian: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-300',
   kritis: 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/35 dark:text-rose-300',
 }
+const NO_DATA_STYLE = 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+/** Indikator tanpa data tampil netral, bukan hijau, agar tidak terbaca "Aman". */
+function indicatorStyle(indicator: { level: RiskLevel; noData?: boolean }): string {
+  return indicator.noData ? NO_DATA_STYLE : RISK_STYLE[indicator.level]
+}
 const RISK_TEXT: Record<RiskLevel, string> = {
   aman: 'text-emerald-700 dark:text-emerald-300',
   perhatian: 'text-amber-700 dark:text-amber-300',
@@ -158,7 +163,7 @@ function StudentHero({ data, core, onYearChange }: { data: StudentInsightData; c
 function IndicatorCard({ section, onOpen }: { section: InsightSection; onOpen: () => void }) {
   const indicator = section.indicator!
   return (
-    <button type="button" onClick={onOpen} className={`rounded-xl border p-4 text-left transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${RISK_STYLE[indicator.level]}`}>
+    <button type="button" onClick={onOpen} className={`rounded-xl border p-4 text-left transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${indicatorStyle(indicator)}`}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-bold">{section.title}</span>
         <RiskIcon level={indicator.level} className="h-5 w-5" />
@@ -182,7 +187,7 @@ function IndicatorFacts({ section, className }: { section: InsightSection; class
 
 function SectionBadge({ section, size = 'normal' }: { section: InsightSection; size?: Size }) {
   if (section.indicator) {
-    return <Badge variant="outline" className={`shrink-0 ${size === 'large' ? 'px-3 py-1 text-base' : ''} ${RISK_STYLE[section.indicator.level]}`}>{section.indicator.label}</Badge>
+    return <Badge variant="outline" className={`shrink-0 ${size === 'large' ? 'px-3 py-1 text-base' : ''} ${indicatorStyle(section.indicator)}`}>{section.indicator.label}</Badge>
   }
   if (!section.informational) return null
   return <span className={`shrink-0 rounded-full bg-slate-100 font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400 ${size === 'large' ? 'px-3 py-1 text-base' : 'px-2 py-0.5 text-xs'}`}>Informasi</span>
@@ -339,7 +344,7 @@ function DetailModal({ section, onOpenChange }: { section: InsightSection | null
         </DialogHeader>
         <div className="max-h-[70vh] space-y-5 overflow-auto p-5">
           {section?.indicator ? (
-            <div className={`rounded-xl border p-3 text-sm ${RISK_STYLE[section.indicator.level]}`}>
+            <div className={`rounded-xl border p-3 text-sm ${indicatorStyle(section.indicator)}`}>
               <strong>{section.indicator.label}: </strong>{section.indicator.reason}
               <div className="mt-1">Aktual {section.indicator.actual} · {section.indicator.threshold}</div>
             </div>
@@ -426,7 +431,7 @@ function PresentationView({ data, index, onIndexChange, onClose }: {
           </div>
 
           {section.indicator ? (
-            <div className={`rounded-2xl border p-5 ${RISK_STYLE[section.indicator.level]}`}>
+            <div className={`rounded-2xl border p-5 ${indicatorStyle(section.indicator)}`}>
               <p className="flex items-center gap-3 text-2xl font-bold"><RiskIcon level={section.indicator.level} className="h-7 w-7" />{section.indicator.label}<span className="text-xl font-normal">— {section.indicator.reason}</span></p>
               <IndicatorFacts section={section} className="mt-3 text-lg" />
             </div>

@@ -8,8 +8,8 @@ import { getSystemSetting, setSystemSetting } from '@/lib/system-settings'
 import { logActivity } from '@/lib/activity-log'
 import {
   DEFAULT_VERIFICATION_THRESHOLDS,
-  isAttendanceFormula,
   normalizeVerificationThresholds,
+  validateVerificationThresholds,
   VERIFICATION_SETTINGS_ID,
   type VerificationThresholds,
 } from './verification-core'
@@ -22,29 +22,21 @@ async function requireSuperAdmin() {
   return roles.includes('super_admin') ? { user, db } : null
 }
 
-function validateSettings(input: VerificationThresholds) {
-  if (!Number.isFinite(Number(input.attendanceWarning)) || !Number.isFinite(Number(input.attendanceCritical))) return 'Ambang kehadiran harus berupa angka.'
-  if (!isAttendanceFormula(input.attendanceFormula)) return 'Rumus persentase kehadiran tidak dikenal.'
-  if (input.attendanceCritical >= input.attendanceWarning) return 'Ambang kritis kehadiran harus lebih rendah daripada ambang perhatian.'
-  if (input.attendanceCritical < 0 || input.attendanceWarning > 100) return 'Ambang kehadiran harus berada antara 0–100.'
-  return null
-}
-
-export async function saveVerificationSettings(input: VerificationThresholds) {
+export async function saveVerificationSettings(input: Pick<VerificationThresholds, 'alfaWarning' | 'alfaCritical'>) {
   const auth = await requireSuperAdmin()
   if (!auth) return { error: 'Hanya Super Admin yang dapat mengubah ambang indikator.' }
   const candidate: VerificationThresholds = {
-    version: 1,
-    attendanceWarning: Number(input?.attendanceWarning),
-    attendanceCritical: Number(input?.attendanceCritical),
-    attendanceFormula: input?.attendanceFormula,
+    version: 2,
+    alfaWarning: Number(input?.alfaWarning),
+    alfaCritical: Number(input?.alfaCritical),
   }
-  const error = validateSettings(candidate)
+  const error = validateVerificationThresholds(candidate)
   if (error) return { error }
   const normalized = normalizeVerificationThresholds(candidate)
   const beforeRaw = await getSystemSetting(VERIFICATION_SETTINGS_ID, JSON.stringify(DEFAULT_VERIFICATION_THRESHOLDS))
-  let before = { ...DEFAULT_VERIFICATION_THRESHOLDS }
-  try { before = normalizeVerificationThresholds(JSON.parse(beforeRaw)) } catch { /* fallback ke default */ }
+  let before: unknown = { ...DEFAULT_VERIFICATION_THRESHOLDS }
+  // Simpan nilai lama apa adanya (termasuk format v1 berbasis persen) agar jejak audit utuh.
+  try { before = JSON.parse(beforeRaw) } catch { /* fallback ke default */ }
   await setSystemSetting(VERIFICATION_SETTINGS_ID, JSON.stringify(normalized))
   await logActivity({
     db: auth.db, module: 'verifikasi-siswa', action: 'update_thresholds', severity: 'warning',

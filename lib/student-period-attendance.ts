@@ -15,7 +15,16 @@ export type AttendanceSemester = {
   is_active?: number | boolean | null
 }
 
-export type AttendanceStudentRef = { id: string; currentClassId: string | null }
+export type AttendanceStudentRef = {
+  id: string
+  currentClassId: string | null
+  /**
+   * true bila kelas saat ini (siswa.kelas_id siswa aktif) adalah sumber kebenaran
+   * untuk semester aktif, sama dengan modul Kelas. Riwayat kelas semester aktif
+   * bisa tertinggal (mis. impor/penempatan lama tanpa sinkron riwayat).
+   */
+  currentIsAuthoritative?: boolean
+}
 
 export type StudentPeriodAttendanceSummary = {
   hadir: number
@@ -86,6 +95,7 @@ async function resolveSemesterClasses(db: D1Database, students: AttendanceStuden
   }
   return (student: AttendanceStudentRef, semester: AttendanceSemester) => {
     const key = `${student.id}__${semester.id}`
+    if (semester.is_active && student.currentIsAuthoritative && student.currentClassId) return student.currentClassId
     return history.get(key) || recorded.get(key) || (semester.is_active ? student.currentClassId : null) || null
   }
 }

@@ -16,7 +16,8 @@ import {
   academicYearDates,
   attendanceIndicator,
   attendancePercentage,
-  attendancePresentDays,
+  attendanceThresholdText,
+  disciplineThresholdText,
   disciplineIndicator,
   disciplineThresholdsFromSanksi,
   hasGlobalVerificationScope,
@@ -198,23 +199,39 @@ export async function loadVerificationYears(db: D1Database, selectedName?: strin
   return { years, selected }
 }
 
+function className(tingkat: unknown, nomor: unknown, kelompok: unknown, fallback = 'Tanpa nama kelas') {
+  const name = formatNamaKelas(display(tingkat, ''), display(nomor, ''), display(kelompok, ''))
+  return name === '-' ? fallback : name
+}
+
+/** Kelas akhir tiap siswa pada tahun ajaran (riwayat semester terakhir). Untuk tahun ajaran lampau dan siswa yang keluar di tengah tahun aktif. */
+const HISTORY_CTE = `
+  WITH history AS (
+    SELECT rk.siswa_id, rk.kelas_id,
+      COALESCE(rk.kelas_tingkat, k.tingkat) AS tingkat,
+      COALESCE(rk.kelas_nomor, k.nomor_kelas) AS nomor_kelas,
+      COALESCE(rk.kelas_kelompok, k.kelompok) AS kelompok,
+      ROW_NUMBER() OVER (PARTITION BY rk.siswa_id ORDER BY ta.semester DESC, rk.created_at DESC) AS rn
+    FROM riwayat_kelas rk
+    JOIN tahun_ajaran ta ON ta.id = rk.tahun_ajaran_id
+    LEFT JOIN kelas k ON k.id = rk.kelas_id
+    WHERE ta.nama = ?
+  )`
+
+/**
+ * Daftar kelas. Tahun ajaran aktif = tabel kelas (sama persis dengan modul Kelas,
+ * semester aktif). Tahun ajaran lampau = kelas akhir siswa dari riwayat kelas.
+ */
 export async function loadVerificationClasses(db: D1Database, selected: VerificationYear): Promise<{ id: string; name: string }[]> {
-  const rows = await safeAll<{ id: string; name: string }>(db, `
-    WITH sources AS (
-      SELECT rk.kelas_id AS id,
-        COALESCE(rk.kelas_nama, 'Kelas ' || COALESCE(rk.kelas_tingkat, k.tingkat) || ' ' || COALESCE(rk.kelas_kelompok, k.kelompok) || '-' || COALESCE(rk.kelas_nomor, k.nomor_kelas)) AS name
-      FROM riwayat_kelas rk
-      JOIN tahun_ajaran ta ON ta.id = rk.tahun_ajaran_id
-      LEFT JOIN kelas k ON k.id = rk.kelas_id
-      WHERE ta.nama = ?
-      UNION ALL
-      SELECT k.id, 'Kelas ' || k.tingkat || ' ' || k.kelompok || '-' || k.nomor_kelas
-      FROM kelas k
-      WHERE ? = 1
-    )
-    SELECT id, MAX(name) AS name FROM sources WHERE id IS NOT NULL GROUP BY id ORDER BY name COLLATE NOCASE
-  `, [selected.name, selected.active ? 1 : 0])
-  return rows.map(row => ({ id: String(row.id), name: String(row.name || 'Tanpa nama kelas') }))
+  const rows = selected.active
+    ? await safeAll<Row>(db, `SELECT id, tingkat, nomor_kelas, kelompok FROM kelas
+        ORDER BY tingkat, CAST(nomor_kelas AS INTEGER), nomor_kelas, kelompok`)
+    : await safeAll<Row>(db, `${HISTORY_CTE}
+        SELECT kelas_id AS id, MAX(tingkat) AS tingkat, MAX(nomor_kelas) AS nomor_kelas, MAX(kelompok) AS kelompok
+        FROM history WHERE rn = 1 AND kelas_id IS NOT NULL
+        GROUP BY kelas_id
+        ORDER BY MAX(tingkat), CAST(MAX(nomor_kelas) AS INTEGER), MAX(nomor_kelas), MAX(kelompok)`, [selected.name])
+  return rows.map(row => ({ id: String(row.id), name: className(row.tingkat, row.nomor_kelas, row.kelompok) }))
 }
 
 async function loadSettings(db: D1Database) {
@@ -236,47 +253,48 @@ export async function loadVerificationCatalog(db: D1Database, selectedName?: str
   }
 }
 
-/** Siswa pada tahun ajaran terpilih: kelas dari riwayat semester terakhir, atau kelas saat ini untuk tahun aktif. */
+const ROSTER_COLUMNS = 's.id, s.nisn, s.nis_lokal, s.nama_lengkap, s.foto_url, s.status, s.kelas_id AS current_kelas_id'
+
+/**
+ * Siswa pada tahun ajaran terpilih.
+ * - Tahun ajaran aktif: siswa berstatus aktif pada kelasnya saat ini (siswa.kelas_id),
+ *   sama persis dengan isi kelas di modul Kelas. Riwayat kelas semester aktif TIDAK
+ *   dipakai karena bisa tertinggal (impor/penempatan tanpa sinkron, plotting semester lain).
+ * - Tahun ajaran lampau: kelas akhir dari riwayat kelas semester terakhir.
+ * Halaman insight satu siswa pada tahun aktif tetap dapat dibuka untuk siswa yang
+ * keluar di tengah tahun (jatuh ke riwayat kelas tahun tersebut).
+ */
 async function loadRoster(db: D1Database, year: VerificationYear, filter: { classId: string } | { studentId: string }) {
-  const active = year.active ? 1 : 0
-  const where = 'classId' in filter
-    ? 'AND COALESCE(h.kelas_id, CASE WHEN ? = 1 THEN s.kelas_id END) = ?'
-    : 'AND s.id = ?'
-  const filterBinds = 'classId' in filter ? [active, filter.classId] : [filter.studentId]
-  return safeAll<Row>(db, `
-    WITH history AS (
-      SELECT rk.siswa_id, rk.kelas_id,
-        COALESCE(rk.kelas_tingkat, k.tingkat) AS tingkat,
-        COALESCE(rk.kelas_nomor, k.nomor_kelas) AS nomor_kelas,
-        COALESCE(rk.kelas_kelompok, k.kelompok) AS kelompok,
-        COALESCE(rk.kelas_nama, '') AS kelas_nama,
-        ROW_NUMBER() OVER (PARTITION BY rk.siswa_id ORDER BY ta.semester DESC, rk.created_at DESC) AS rn
-      FROM riwayat_kelas rk
-      JOIN tahun_ajaran ta ON ta.id = rk.tahun_ajaran_id
-      LEFT JOIN kelas k ON k.id = rk.kelas_id
-      WHERE ta.nama = ?
-    )
-    SELECT s.id, s.nisn, s.nis_lokal, s.nama_lengkap, s.foto_url, s.status,
-      s.kelas_id AS current_kelas_id,
-      COALESCE(h.kelas_id, CASE WHEN ? = 1 THEN s.kelas_id END) AS kelas_id,
-      COALESCE(h.tingkat, CASE WHEN ? = 1 THEN ck.tingkat END) AS tingkat,
-      COALESCE(h.nomor_kelas, CASE WHEN ? = 1 THEN ck.nomor_kelas END) AS nomor_kelas,
-      COALESCE(h.kelompok, CASE WHEN ? = 1 THEN ck.kelompok END) AS kelompok,
-      h.kelas_nama
-    FROM siswa s
-    LEFT JOIN history h ON h.siswa_id = s.id AND h.rn = 1
-    LEFT JOIN kelas ck ON ck.id = s.kelas_id
-    WHERE (h.siswa_id IS NOT NULL OR (? = 1 AND s.kelas_id IS NOT NULL))
-      ${where}
-    ORDER BY COALESCE(h.tingkat, ck.tingkat), COALESCE(h.nomor_kelas, ck.nomor_kelas), s.nama_lengkap
-  `, [year.name, active, active, active, active, active, ...filterBinds])
+  const byClass = 'classId' in filter
+  const value = byClass ? filter.classId : filter.studentId
+  if (year.active) {
+    const live = await safeAll<Row>(db, `
+      SELECT ${ROSTER_COLUMNS}, s.kelas_id AS kelas_id, k.tingkat, k.nomor_kelas, k.kelompok, 1 AS current_authoritative
+      FROM siswa s
+      JOIN kelas k ON k.id = s.kelas_id
+      WHERE s.status = 'aktif' AND ${byClass ? 's.kelas_id = ?' : 's.id = ?'}
+      ORDER BY s.nama_lengkap COLLATE NOCASE
+    `, [value])
+    if (byClass || live.length) return live
+  }
+  return safeAll<Row>(db, `${HISTORY_CTE}
+    SELECT ${ROSTER_COLUMNS}, h.kelas_id, h.tingkat, h.nomor_kelas, h.kelompok, 0 AS current_authoritative
+    FROM history h
+    JOIN siswa s ON s.id = h.siswa_id
+    WHERE h.rn = 1 AND ${byClass ? 'h.kelas_id = ?' : 's.id = ?'}
+    ORDER BY s.nama_lengkap COLLATE NOCASE
+  `, [year.name, value])
 }
 
 type StudentSignals = {
   days: FinalAttendanceDetail[]
   attendance: StudentPeriodAttendanceSummary
+  /** Pelanggaran terpublikasi pada tahun ajaran terpilih (untuk rincian). */
   discipline: PublishedDisciplineRecord[]
+  /** Poin pada tahun ajaran terpilih (informasi). */
   disciplinePoints: number
+  /** Poin akumulasi seluruh pelanggaran terpublikasi (dasar indikator, sama dengan modul Kedisiplinan/SP). */
+  lifetimePoints: number
   warningLetters: Row[]
   highestSp: number
   indicators: DomainIndicator[]
@@ -294,17 +312,23 @@ async function loadVerificationSignals(
   disciplineThresholds: DisciplineThresholds,
 ): Promise<Map<string, StudentSignals>> {
   const ids = roster.map(row => String(row.id))
-  const spDate = dateBetween(year, 'COALESCE(tanggal_sp, created_at)')
+  const yearSemesters = new Set(year.semesterIds)
   await ensureParentDisciplineSchema(db).catch(() => undefined)
   const [daysByStudent, disciplineRecords, spRows] = await Promise.all([
-    loadStudentsDailyAttendance(db, roster.map(row => ({ id: String(row.id), currentClassId: row.current_kelas_id || null })), year.semesters),
-    loadPublishedDisciplineRecords(db, ids, year.semesterIds),
+    loadStudentsDailyAttendance(db, roster.map(row => ({
+      id: String(row.id),
+      currentClassId: row.current_kelas_id || null,
+      currentIsAuthoritative: asNumber(row.current_authoritative) === 1,
+    })), year.semesters),
+    // Seluruh pelanggaran terpublikasi (lintas tahun) — poin akumulasi adalah dasar sanksi.
+    loadPublishedDisciplineRecords(db, ids),
     (async () => {
       const rows: Row[] = []
       for (let i = 0; i < ids.length; i += 80) {
         const part = ids.slice(i, i + 80)
+        // Semua SP yang pernah terbit: SP bersifat akumulatif, tidak hangus per tahun ajaran.
         rows.push(...await safeAll<Row>(db, `SELECT siswa_id, level, COALESCE(tanggal_sp, created_at) AS tanggal_sp, total_poin FROM surat_peringatan
-          WHERE siswa_id IN (${part.map(() => '?').join(',')})${spDate.sql} ORDER BY COALESCE(tanggal_sp, created_at) DESC`, [...part, ...spDate.binds]))
+          WHERE siswa_id IN (${part.map(() => '?').join(',')}) ORDER BY COALESCE(tanggal_sp, created_at) DESC`, part))
       }
       return rows
     })(),
@@ -313,15 +337,17 @@ async function loadVerificationSignals(
   for (const id of ids) {
     const days = daysByStudent.get(id) || []
     const attendance = summarizeStudentPeriodAttendance(days)
-    const discipline = disciplineRecords.filter(row => row.siswa_id === id)
+    const allDiscipline = disciplineRecords.filter(row => row.siswa_id === id)
+    const lifetimePoints = allDiscipline.reduce((sum, row) => sum + asNumber(row.poin), 0)
+    const discipline = allDiscipline.filter(row => yearSemesters.has(String(row.tahun_ajaran_id)))
     const disciplinePoints = discipline.reduce((sum, row) => sum + asNumber(row.poin), 0)
     const warningLetters = spRows.filter(row => String(row.siswa_id) === id)
     const highestSp = warningLetters.reduce((highest, row) => Math.max(highest, spLevel(row.level)), 0)
     signals.set(id, {
-      days, attendance, discipline, disciplinePoints, warningLetters, highestSp,
+      days, attendance, discipline, disciplinePoints, lifetimePoints, warningLetters, highestSp,
       indicators: [
         attendanceIndicator(attendance, settings),
-        disciplineIndicator(disciplinePoints, highestSp, disciplineThresholds),
+        disciplineIndicator(lifetimePoints, highestSp, disciplineThresholds),
       ],
     })
   }
@@ -330,11 +356,10 @@ async function loadVerificationSignals(
 
 function toQueueStudent(row: Row, indicators: DomainIndicator[]): VerificationQueueStudent {
   const grade = asNumber(row.tingkat)
-  const fallbackClass = grade ? formatNamaKelas(grade, display(row.nomor_kelas, ''), display(row.kelompok, '')) : 'Tanpa kelas'
   return {
     id: String(row.id), nisn: display(row.nisn), nis: row.nis_lokal || null, name: display(row.nama_lengkap),
     photoUrl: row.foto_url || null, status: display(row.status), classId: row.kelas_id || null,
-    className: row.kelas_nama || fallbackClass, grade, indicators, overall: worstRisk(indicators),
+    className: className(row.tingkat, row.nomor_kelas, row.kelompok, 'Tanpa kelas'), grade, indicators, overall: worstRisk(indicators),
   }
 }
 
@@ -458,11 +483,12 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
     {
       id: 'kehadiran', title: 'Kehadiran & Perizinan',
       description: 'Status akhir harian setelah KBM, sama dengan rekap absensi.',
-      note: 'Urutan penentu status harian: Perizinan Siswa (izin dihitung Hadir, sakit dihitung Sakit), lalu keputusan wali kelas, lalu catatan guru. Hari yang belum berstatus akhir belum dihitung.',
+      note: `Status ditentukan oleh jumlah hari Alfa (tidak hadir tanpa keterangan) dalam tahun ajaran ini: ${attendanceThresholdText(catalog.settings)}. Sakit dan Izin tidak menurunkan status; persentase kehadiran (Hadir ÷ hari terekap) hanya informasi. Urutan penentu status harian: Perizinan Siswa (izin dihitung Hadir, sakit dihitung Sakit), lalu keputusan wali kelas, lalu catatan guru. Hari yang belum berstatus akhir belum dihitung.`,
       indicator: attendanceIndicatorItem,
       metrics: [
-        metric('Kehadiran', percent(attendancePercentage(att, catalog.settings.attendanceFormula)), `${attendancePresentDays(att, catalog.settings.attendanceFormula)} dari ${att.finalCount} hari`),
-        metric('Sakit / Izin / Alfa', `${att.sakit} / ${att.izin} / ${att.alfa}`, 'hari'),
+        metric('Alfa (tanpa keterangan)', `${att.alfa} hari`, 'penentu status'),
+        metric('Kehadiran', percent(attendancePercentage(att)), `${att.hadir} dari ${att.finalCount} hari hadir`),
+        metric('Sakit / Izin', `${att.sakit} / ${att.izin}`, 'hari · tidak menurunkan status'),
         metric('Ditetapkan Perizinan', `${att.viaPerizinan} hari`),
         metric('Belum berstatus akhir', `${att.belumFinal} hari`, att.belumFinal ? 'belum dihitung' : undefined),
       ],
@@ -473,7 +499,7 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
         table('Rekap per Bulan', ['Bulan', 'Hadir', 'Sakit', 'Izin', 'Alfa', 'Kehadiran'], att.monthly.map(row => {
           const finalCount = row.hadir + row.sakit + row.izin + row.alfa
           return [monthLabel(row.bulan), String(row.hadir), String(row.sakit), String(row.izin), String(row.alfa),
-            percent(attendancePercentage({ ...row, finalCount }, catalog.settings.attendanceFormula))]
+            percent(attendancePercentage({ ...row, finalCount }))]
         })),
         table('Hari Tidak Hadir', ['Tanggal', 'Status', 'Ditetapkan oleh'], absentDays.map(day => [
           dateId(day.tanggal), attendanceStatusLabel(day.status_akhir), attendanceSourceLabel(day.sumber_status),
@@ -490,10 +516,10 @@ export async function loadStudentInsight(db: D1Database, studentId: string, sele
       hasData: att.finalCount > 0 || att.belumFinal > 0 || permits.length > 0 || exits.length > 0,
     },
     {
-      id: 'kedisiplinan', title: 'Kedisiplinan', description: 'Pelanggaran terpublikasi dan Surat Peringatan pada tahun ajaran ini.',
-      note: 'Hanya pelanggaran yang sudah dipublikasikan, dengan poin saat dicatat. Ambang mengikuti Pengaturan Sanksi.',
+      id: 'kedisiplinan', title: 'Kedisiplinan', description: 'Poin akumulasi, pelanggaran tahun ajaran ini, dan Surat Peringatan.',
+      note: `Status memakai poin akumulasi seluruh pelanggaran yang sudah dipublikasikan (sama dengan dasar sanksi di modul Kedisiplinan/SP) dan SP yang pernah terbit: ${disciplineThresholdText(catalog.disciplineThresholds)}. Batas poin mengikuti Pengaturan Sanksi. Rincian pelanggaran di bawah hanya tahun ajaran ini.`,
       indicator: disciplineIndicatorItem,
-      metrics: [metric('Total poin', signals.disciplinePoints), metric('Kasus', signals.discipline.length), metric('SP tertinggi', signals.highestSp ? `SP${signals.highestSp}` : 'Tidak ada'), metric('Kategori', disciplineCategoryMap.size)],
+      metrics: [metric('Poin akumulasi', signals.lifetimePoints, 'penentu status'), metric('Poin tahun ini', signals.disciplinePoints, `${signals.discipline.length} kasus`), metric('SP tertinggi', signals.highestSp ? `SP${signals.highestSp}` : 'Tidak ada'), metric('Kategori tahun ini', disciplineCategoryMap.size)],
       chart: ranking('Poin per kategori', disciplineCategoryMap, 'poin'),
       tables: [
         table('Pelanggaran', ['Tanggal', 'Kategori', 'Pelanggaran', 'Poin'], signals.discipline.map(row => [dateId(row.tanggal), display(row.kategori), display(row.nama_pelanggaran), String(row.poin)])),
