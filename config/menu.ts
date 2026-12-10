@@ -368,7 +368,7 @@ export const MENU_ITEMS: MenuItem[] = [
     title: 'Insight & Verifikasi Siswa',
     href: '/dashboard/verifikasi-siswa',
     icon: LineChart,
-    roles: ['super_admin', 'kepsek', 'wakamad'],
+    roles: ['super_admin', 'kepsek', 'wakamad', 'guru', 'wali_kelas'],
     desc: 'Analisis lintas-domain kondisi siswa untuk membantu verifikasi kenaikan kelas'
   },
   {

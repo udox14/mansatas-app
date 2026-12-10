@@ -11,7 +11,7 @@ import {
   summarizeStudentPeriodAttendance,
   type StudentPeriodAttendanceSummary,
 } from '@/lib/student-period-attendance'
-import type { FinalAttendanceDetail } from '@/lib/wali-kelas-attendance'
+import { getAccessibleWaliKelasClasses, type FinalAttendanceDetail } from '@/lib/wali-kelas-attendance'
 import {
   academicYearDates,
   attendanceIndicator,
@@ -19,11 +19,11 @@ import {
   attendancePresentDays,
   disciplineIndicator,
   disciplineThresholdsFromSanksi,
+  hasGlobalVerificationScope,
   parseVerificationThresholds,
   riskLabel,
   spLevel,
   summarizeRdmAcademic,
-  VERIFICATION_ROLES,
   VERIFICATION_SETTINGS_ID,
   worstRisk,
   type DisciplineThresholds,
@@ -96,8 +96,33 @@ export type StudentInsightData = {
 
 type Row = Record<string, any>
 
-export function canAccessStudentVerification(roles: string[]) {
-  return roles.some(role => (VERIFICATION_ROLES as readonly string[]).includes(role))
+/** Pengguna yang membuka modul. Tanpa viewer = cakupan penuh (dipakai test/integrasi internal). */
+export type VerificationViewer = { userId: string; roles: string[] }
+export type VerificationScope = { global: true } | { global: false; classIds: Set<string> }
+
+/**
+ * Hak buka modul diatur Manajemen Fitur. Fungsi ini hanya membatasi DATA:
+ * pimpinan/admin melihat seluruh kelas, guru mapel melihat kelas yang diajar pada
+ * tahun ajaran terpilih, wali kelas melihat kelas binaan (termasuk pengganti cuti).
+ */
+export async function loadVerificationScope(db: D1Database, viewer: VerificationViewer | undefined, year: VerificationYear): Promise<VerificationScope> {
+  if (!viewer || hasGlobalVerificationScope(viewer.roles)) return { global: true }
+  const [waliClasses, teaching] = await Promise.all([
+    getAccessibleWaliKelasClasses(db, viewer.userId, viewer.roles).catch(() => []),
+    year.semesterIds.length
+      ? safeAll<{ kelas_id: string }>(db,
+        `SELECT DISTINCT kelas_id FROM penugasan_mengajar WHERE guru_id = ? AND tahun_ajaran_id IN (${year.semesterIds.map(() => '?').join(',')})`,
+        [viewer.userId, ...year.semesterIds])
+      : Promise.resolve([]),
+  ])
+  const classIds = new Set<string>()
+  for (const row of waliClasses) if (row.id) classIds.add(String(row.id))
+  for (const row of teaching) if (row.kelas_id) classIds.add(String(row.kelas_id))
+  return { global: false, classIds }
+}
+
+function inScope(scope: VerificationScope, classId: unknown) {
+  return scope.global || (!!classId && scope.classIds.has(String(classId)))
 }
 
 async function safeAll<T>(db: D1Database, sql: string, binds: unknown[] = []): Promise<T[]> {
@@ -313,10 +338,12 @@ function toQueueStudent(row: Row, indicators: DomainIndicator[]): VerificationQu
   }
 }
 
-export async function loadVerificationQueue(db: D1Database, selectedName?: string, selectedClassId?: string): Promise<VerificationQueueData | null> {
-  const catalog = await loadVerificationCatalog(db, selectedName)
-  if (!catalog) return null
-  if (!selectedClassId) return catalog
+export async function loadVerificationQueue(db: D1Database, selectedName?: string, selectedClassId?: string, viewer?: VerificationViewer): Promise<VerificationQueueData | null> {
+  const fullCatalog = await loadVerificationCatalog(db, selectedName)
+  if (!fullCatalog) return null
+  const scope = await loadVerificationScope(db, viewer, fullCatalog.selectedYear)
+  const catalog = scope.global ? fullCatalog : { ...fullCatalog, classes: fullCatalog.classes.filter(item => inScope(scope, item.id)) }
+  if (!selectedClassId || !inScope(scope, selectedClassId)) return catalog
   const roster = await loadRoster(db, catalog.selectedYear, { classId: selectedClassId })
   const signals = await loadVerificationSignals(db, catalog.selectedYear, roster, catalog.settings, catalog.disciplineThresholds)
   const students = roster.map(row => toQueueStudent(row, signals.get(String(row.id))?.indicators || []))
@@ -327,12 +354,16 @@ const PERMISSION_COUNTED_AS = (alasan: unknown) => studentPermissionStatusFromRe
   ? 'Sakit'
   : 'Hadir (izin resmi)'
 
-export async function loadStudentInsight(db: D1Database, studentId: string, selectedName?: string): Promise<StudentInsightData | null> {
+export async function loadStudentInsight(db: D1Database, studentId: string, selectedName?: string, viewer?: VerificationViewer): Promise<StudentInsightData | null> {
   const catalog = await loadVerificationCatalog(db, selectedName)
   if (!catalog) return null
   const year = catalog.selectedYear
-  const [rosterRow] = await loadRoster(db, year, { studentId })
+  const [[rosterRow], scope] = await Promise.all([
+    loadRoster(db, year, { studentId }),
+    loadVerificationScope(db, viewer, year),
+  ])
   if (!rosterRow?.kelas_id) return null
+  if (!inScope(scope, rosterRow.kelas_id) && !inScope(scope, rosterRow.current_kelas_id)) return null
   const signals = (await loadVerificationSignals(db, year, [rosterRow], catalog.settings, catalog.disciplineThresholds)).get(studentId)
   if (!signals) return null
   const queueStudent = toQueueStudent(rosterRow, signals.indicators)

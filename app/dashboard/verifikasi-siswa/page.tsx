@@ -2,9 +2,9 @@ import { redirect } from 'next/navigation'
 import { ShieldCheck } from 'lucide-react'
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { PageHeader } from '@/components/layout/page-header'
-import { canAccessStudentVerification, loadVerificationQueue } from './verification-data'
+import { loadVerificationQueue } from './verification-data'
 import { VerificationQueueClient } from './verification-queue-client'
 
 export const metadata = { title: 'Insight & Verifikasi Siswa - MANSATAS' }
@@ -14,9 +14,9 @@ export default async function VerificationStudentsPage({ searchParams }: { searc
   const [user, query] = await Promise.all([getCurrentUser(), searchParams])
   if (!user) redirect('/login')
   const db = await getDB()
-  const roles = await getUserRoles(db, user.id)
-  if (!canAccessStudentVerification(roles)) redirect('/dashboard')
-  const data = await loadVerificationQueue(db, query.tahun, query.kelas)
+  const [roles, allowed] = await Promise.all([getUserRoles(db, user.id), checkFeatureAccess(db, user.id, 'verifikasi-siswa')])
+  if (!allowed) redirect('/dashboard')
+  const data = await loadVerificationQueue(db, query.tahun, query.kelas, { userId: user.id, roles })
   return (
     <div className="space-y-5 pb-14">
       <PageHeader title="Insight & Verifikasi Siswa" description="Pusat analisis lintas-domain untuk verifikasi kondisi siswa menjelang kenaikan kelas." icon={ShieldCheck} iconColor="text-emerald-600" />

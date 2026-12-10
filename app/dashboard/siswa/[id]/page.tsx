@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
 import { DetailSiswaClient } from './components/detail-client'
 import { loadSanksiList } from '@/lib/sanksi-service'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { ensureRiwayatKelasSnapshotColumns } from '@/lib/riwayat-kelas'
 import { getStudentNotes } from '@/lib/student-notes'
 import { formatDisciplineHistoryRow, formatDisciplinePeriod, getActiveDisciplineYear, loadDisciplineHistory, loadPublishedDisciplineTotals } from '@/lib/discipline-history'
@@ -237,7 +237,10 @@ export default async function DetailSiswaPage({
   }))
 
   const formattedPelanggaran = disiplin.pelanggaran.map(formatDisciplineHistoryRow)
-  const studentNotes = await getStudentNotes(db, user.id, id, userRoles)
+  const [studentNotes, canOpenInsight] = await Promise.all([
+    getStudentNotes(db, user.id, id, userRoles),
+    checkFeatureAccess(db, user.id, 'verifikasi-siswa'),
+  ])
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 pb-12">
@@ -267,6 +270,7 @@ export default async function DetailSiswaPage({
         sanksiList={sanksiList}
         initialTab={initialTab}
         studentNotes={studentNotes}
+        canOpenInsight={canOpenInsight}
       />
     </div>
   )

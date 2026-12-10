@@ -1,8 +1,8 @@
 import { notFound, redirect } from 'next/navigation'
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
-import { getUserRoles } from '@/lib/features'
-import { canAccessStudentVerification, loadStudentInsight, loadVerificationYears } from '../verification-data'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
+import { loadStudentInsight, loadVerificationYears } from '../verification-data'
 import { StudentInsightClient } from './student-insight-client'
 
 export const metadata = { title: 'Insight Siswa - MANSATAS' }
@@ -12,9 +12,9 @@ export default async function StudentInsightPage({ params, searchParams }: { par
   const [{ id }, query, user] = await Promise.all([params, searchParams, getCurrentUser()])
   if (!user) redirect('/login')
   const db = await getDB()
-  const roles = await getUserRoles(db, user.id)
-  if (!canAccessStudentVerification(roles)) redirect('/dashboard')
-  const data = await loadStudentInsight(db, id, query.tahun)
+  const [roles, allowed] = await Promise.all([getUserRoles(db, user.id), checkFeatureAccess(db, user.id, 'verifikasi-siswa')])
+  if (!allowed) redirect('/dashboard')
+  const data = await loadStudentInsight(db, id, query.tahun, { userId: user.id, roles })
   if (!data) {
     const studentExists = await db.prepare('SELECT id FROM siswa WHERE id=?').bind(id).first()
     if (!studentExists) notFound()

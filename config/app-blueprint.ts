@@ -212,9 +212,11 @@ export const APP_MODULES: ModuleItem[] = [
     href: '/dashboard/verifikasi-siswa',
     domain: 'kesiswaan',
     summary: 'Pusat analisis lintas-domain untuk verifikasi kondisi siswa per tahun ajaran menjelang kenaikan kelas.',
-    description: 'Antrean per kelas dan halaman insight per siswa. Status kondisi (Aman/Perlu Perhatian/Kritis) hanya ditentukan oleh dua indikator: Kehadiran dan Kedisiplinan. BK, akademik, tahfidz/ekskul, dan komunikasi ditampilkan sebagai informasi. Indikator kondisi bukan keputusan kenaikan kelas.',
-    roles: ['super_admin', 'kepsek', 'wakamad'],
+    description: 'Antrean per kelas dan halaman insight per siswa. Status kondisi (Aman/Perlu Perhatian/Kritis) hanya ditentukan oleh dua indikator: Kehadiran dan Kedisiplinan. BK, akademik, tahfidz/ekskul, dan komunikasi ditampilkan sebagai informasi. Indikator kondisi bukan keputusan kenaikan kelas. Hak buka modul mengikuti Manajemen Fitur (fitur verifikasi-siswa); cakupan data: Kepala, Waka, Admin TU, dan Super Admin melihat seluruh kelas, sedangkan Guru Mapel hanya kelas yang diajar pada tahun ajaran terpilih dan Wali Kelas hanya kelas binaannya (termasuk pengganti cuti).',
+    roles: ['super_admin', 'kepsek', 'wakamad', 'guru', 'wali_kelas'],
     keyFeatures: [
+      'Akses halaman antrean, insight, dan tombol "Buka Insight Verifikasi" di Buku Induk mengikuti Manajemen Fitur; pengaturan ambang & rumus indikator tetap khusus Super Admin',
+      'Guru Mapel dan Wali Kelas hanya melihat daftar kelas & insight siswa dalam cakupan kelasnya; kelas/siswa di luar cakupan tidak ditampilkan',
       'Indikator Kehadiran memakai status absen harian akhir yang sama dengan rekap absensi (Perizinan Siswa > keputusan wali > catatan guru; izin resmi = Hadir, sakit = Sakit), per hari pada kelas & jadwal tiap semester',
       'Rumus persentase kehadiran dapat diatur Super Admin: Hadir ÷ hari terekap (default) atau hanya Alfa yang mengurangi; ambang perhatian/kritis dalam persen',
       'Indikator Kedisiplinan dari pelanggaran terpublikasi pada tahun ajaran (poin snapshot) dengan ambang Pengaturan Sanksi: Perhatian ≥ poin SP1 atau SP1 terbit, Kritis ≥ poin SP2 atau SP2/SP3 terbit',

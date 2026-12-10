@@ -10,15 +10,19 @@ import {
   parseVerificationThresholds,
   spLevel,
   summarizeRdmAcademic,
-  VERIFICATION_ROLES,
+  hasGlobalVerificationScope,
+  VERIFICATION_GLOBAL_ROLES,
   worstRisk,
 } from './verification-core'
 
 const days = (hadir: number, sakit = 0, izin = 0, alfa = 0) => ({ hadir, sakit, izin, alfa, finalCount: hadir + sakit + izin + alfa })
 
 describe('student verification access and settings', () => {
-  it('locks the module to leadership roles', () => {
-    expect(VERIFICATION_ROLES).toEqual(['super_admin', 'kepsek', 'wakamad'])
+  it('gives school-wide scope only to leadership/admin roles', () => {
+    expect(VERIFICATION_GLOBAL_ROLES).toEqual(['super_admin', 'admin_tu', 'kepsek', 'wakamad'])
+    expect(hasGlobalVerificationScope(['guru', 'wakamad'])).toBe(true)
+    expect(hasGlobalVerificationScope(['guru'])).toBe(false)
+    expect(hasGlobalVerificationScope(['wali_kelas', 'guru'])).toBe(false)
   })
 
   it('falls back when persisted settings are malformed', () => {

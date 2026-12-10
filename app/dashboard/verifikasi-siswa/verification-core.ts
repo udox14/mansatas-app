@@ -1,4 +1,13 @@
-export const VERIFICATION_ROLES = ['super_admin', 'kepsek', 'wakamad'] as const
+/**
+ * Akses modul ditentukan Manajemen Fitur (feature id `verifikasi-siswa`).
+ * Konstanta ini hanya menentukan CAKUPAN data: peran di bawah melihat seluruh
+ * kelas, peran lain (guru mapel/wali kelas) hanya kelas yang diajar/dibina.
+ */
+export const VERIFICATION_GLOBAL_ROLES = ['super_admin', 'admin_tu', 'kepsek', 'wakamad'] as const
+
+export function hasGlobalVerificationScope(roles: string[]) {
+  return roles.some(role => (VERIFICATION_GLOBAL_ROLES as readonly string[]).includes(role))
+}
 export const VERIFICATION_SETTINGS_ID = 'student_verification_thresholds_v1'
 
 export type RiskLevel = 'aman' | 'perhatian' | 'kritis'

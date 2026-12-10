@@ -69,7 +69,7 @@ function formatDisciplineDate(tanggal: unknown) {
 }
 
 export function DetailSiswaClient({
-  siswa, riwayatKelas, pelanggaran, periodeDisiplin, totalPoin, izinKeluar, izinKelas, keteranganWaliKelas, keuangan, kelasList, currentUser, sanksiList, initialTab = 'biodata', studentNotes = []
+  siswa, riwayatKelas, pelanggaran, periodeDisiplin, totalPoin, izinKeluar, izinKelas, keteranganWaliKelas, keuangan, kelasList, currentUser, sanksiList, initialTab = 'biodata', studentNotes = [], canOpenInsight = false
 }: {
   siswa: any, riwayatKelas: any[], pelanggaran: DisciplineHistoryRecord[], izinKeluar: any[], izinKelas: any[], keteranganWaliKelas: any[]
   periodeDisiplin: { label: string; jumlah: number } | null
@@ -80,6 +80,8 @@ export function DetailSiswaClient({
   sanksiList?: SanksiConfig[]
   initialTab?: string
   studentNotes?: StudentNote[]
+  /** Mengikuti akses fitur `verifikasi-siswa` di Manajemen Fitur (dihitung di server). */
+  canOpenInsight?: boolean
 }) {
   const router = useRouter()
   const [showKeluarModal, setShowKeluarModal] = useState(false)
@@ -91,7 +93,6 @@ export function DetailSiswaClient({
   const roles = currentUser?.roles || []
   const canFullEdit = roles.some((r: string) => ['super_admin', 'admin_tu'].includes(r))
   const canPrintFullReport = roles.some((r: string) => ['super_admin', 'kepsek', 'wakamad', 'admin_tu', 'guru_bk'].includes(r))
-  const canOpenInsight = roles.some((r: string) => ['super_admin', 'kepsek', 'wakamad'].includes(r))
 
   // State untuk Accordion Akademik (Otomatis buka kelas saat ini, atau kelas 10 jika belum ada)
   const [openAccordion, setOpenAccordion] = useState<number | null>(siswa.kelas?.tingkat || 10)
