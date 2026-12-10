@@ -1,5 +1,6 @@
 import { ensureSchemaOnce } from '@/lib/schema-guard'
 import { RAPBM_FEATURE, RAPBM_MANAGE_ROLES, RAPBM_READ_ROLES } from '@/lib/rapbm'
+import { isFeatureUnconfigured } from '@/lib/role-feature-seed'
 
 export const RAPBM_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS fin_rapbm_years (
@@ -58,6 +59,8 @@ export const RAPBM_SCHEMA = [
 export async function ensureRapbmSchema(db: D1Database) {
   await ensureSchemaOnce('rapbm-v1', async () => {
     await db.batch(RAPBM_SCHEMA.map(sql => db.prepare(sql)))
+    // Seed akses default hanya saat fitur belum pernah dikonfigurasi di Manajemen Fitur.
+    if (!(await isFeatureUnconfigured(db, RAPBM_FEATURE))) return
     await db.batch(RAPBM_READ_ROLES.flatMap(role => [
       db.prepare('INSERT OR IGNORE INTO role_features (role,feature_id) VALUES (?,?)').bind(role,RAPBM_FEATURE),
       db.prepare(`INSERT OR IGNORE INTO role_feature_permissions (role,feature_id,can_create,can_read,can_update,can_delete) VALUES (?,?,?,1,?,0)`)

@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requirePbAccess, getPbData } from '@/lib/pramubakti-db'
+import { requirePbAccess, getPbData, canManagePbMonitoring } from '@/lib/pramubakti-db'
 import { pbDates } from '@/lib/pramubakti'
 import { readTeacherLeaveReasons, validateTeacherLeaveReason } from '@/lib/teacher-leave-db'
 import { todayWIB, nowWIBISO } from '@/lib/time'
@@ -14,7 +14,7 @@ export async function getPramubaktiMonitoring(start = todayWIB(), end = todayWIB
     db.prepare('SELECT id,nama FROM tahun_ajaran ORDER BY nama DESC').all<{ id: string; nama: string }>(),
   ])
   const audit = await db.prepare('SELECT a.*,u.nama_lengkap AS actor_name FROM pb_audit a LEFT JOIN "user" u ON u.id=a.actor_id WHERE substr(a.created_at,1,10) BETWEEN ? AND ? ORDER BY a.created_at DESC LIMIT 100').bind(start, end).all<{ id: string; actor_name: string; action: string; target: string; reason: string; created_at: string }>()
-  return { ...data, reasons, school: Object.fromEntries(school.results.map(s => [s.key, s.value])), years: years.results, audit: audit.results, canManage: actor.roles.some(r => ['super_admin', 'admin_tu', 'wakamad'].includes(r)) }
+  return { ...data, reasons, school: Object.fromEntries(school.results.map(s => [s.key, s.value])), years: years.results, audit: audit.results, canManage: await canManagePbMonitoring(db, actor.id, actor.roles) }
 }
 
 export async function setPramubaktiLeave(payload: { userId: string; start: string; end: string; slotIds: string[]; status: 'SAKIT' | 'IZIN' | 'BATAL'; reasonId: string | null; note: string; overrideReport: boolean }) {

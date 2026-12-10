@@ -1,6 +1,8 @@
 // Lokasi: app/dashboard/kelas/[id]/page.tsx
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
+import { ADMINISTRATIVE_ROLES } from '@/lib/action-security'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Users, UserCircle } from 'lucide-react'
@@ -16,6 +18,9 @@ export default async function DetailKelasPage({ params }: { params: Promise<{ id
   if (!user) redirect('/login')
 
   const db = await getDB()
+  if (!(await checkFeatureAccess(db, user.id, 'kelas'))) redirect('/dashboard')
+  // Tambah/mutasi siswa tetap khusus peran administratif (sesuai guard server action).
+  const canManage = (await getUserRoles(db, user.id)).some(role => (ADMINISTRATIVE_ROLES as readonly string[]).includes(role))
 
   const kelasData = await db.prepare(`
     SELECT k.id, k.tingkat, k.kelompok, k.nomor_kelas, k.kapasitas, k.wali_kelas_id,
@@ -75,7 +80,7 @@ export default async function DetailKelasPage({ params }: { params: Promise<{ id
         <h2 className="text-xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-100 mb-4 flex items-center gap-2">
           <Users className="h-5 w-5 text-blue-600"/> Daftar Siswa Kelas {namaKelasSingkat}
         </h2>
-        <DetailKelasClient siswaData={siswaList} kelasId={kelasData.id} tingkatKelas={kelasData.tingkat} />
+        <DetailKelasClient siswaData={siswaList} kelasId={kelasData.id} tingkatKelas={kelasData.tingkat} canManage={canManage} />
       </div>
     </div>
   )

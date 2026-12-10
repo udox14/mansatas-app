@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
 import { nowWIB } from '@/lib/time'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { getAccessibleWaliKelasClasses } from '@/lib/wali-kelas-attendance'
 import { PageHeader } from '@/components/layout/page-header'
 import { KelasBinaanDashboard, type KelasBinaanView } from '@/components/dashboard/KelasBinaanDashboard'
@@ -41,7 +41,9 @@ export default async function KelasBinaanPage({
   if (!user) redirect('/login')
 
   const db = await getDB()
-  const roles = await getUserRoles(db, user.id)
+  const [roles, allowed] = await Promise.all([getUserRoles(db, user.id), checkFeatureAccess(db, user.id, 'kelas-binaan')])
+  // Akses modul mengikuti Manajemen Fitur; daftar kelas tetap dibatasi (admin: semua, lainnya: kelas wali/pengganti).
+  if (!allowed) redirect('/dashboard')
 
   const [freshUser, taAktif, kelasList] = await Promise.all([
     db.prepare('SELECT nama_lengkap, role, avatar_url FROM "user" WHERE id = ?')
@@ -51,7 +53,19 @@ export default async function KelasBinaanPage({
     getAccessibleWaliKelasClasses(db, user.id, roles, tanggal),
   ])
 
-  if (kelasList.length === 0) redirect('/dashboard')
+  if (kelasList.length === 0) {
+    return (
+      <div className="space-y-4 pb-12">
+        <PageHeader
+          title="Kelas Binaan"
+          description="Pantau kehadiran harian, koreksi absensi bila diperlukan, dan tindak lanjut siswa binaan dari satu halaman."
+        />
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
+          Anda belum tercatat sebagai wali kelas atau pengganti wali kelas, sehingga belum ada kelas binaan yang dapat ditampilkan.
+        </div>
+      </div>
+    )
+  }
   const unreadNotifications = await getUnreadStaffNotificationCount(db,user.id)
 
   const selectedKelasId = kelasId && kelasList.some(item => item.id === kelasId)

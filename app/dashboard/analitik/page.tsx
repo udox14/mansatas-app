@@ -3,6 +3,8 @@ import { Suspense } from 'react'
 import { getCurrentUser } from '@/utils/auth/server'
 import { parseJsonCol } from '@/utils/db'
 import { getDB } from '@/utils/db-server'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
+import { ADMINISTRATIVE_ROLES } from '@/lib/action-security'
 import { redirect } from 'next/navigation'
 import { PengaturanPanel } from './components/pengaturan-panel'
 import { AnalitikClient } from './components/analitik-client'
@@ -13,7 +15,7 @@ import { PageLoading } from '@/components/layout/page-loading'
 export const metadata = { title: 'Analitik Kelulusan - MANSATAS App' }
 export const dynamic = 'force-dynamic'
 
-async function AnalitikDataFetcher() {
+async function AnalitikDataFetcher({ canManage }: { canManage: boolean }) {
   const db = await getDB()
 
   const [pengaturan, mapelResult, siswaResult] = await Promise.all([
@@ -55,7 +57,8 @@ async function AnalitikDataFetcher() {
 
   return (
     <div className="space-y-4 mt-2">
-      <PengaturanPanel pengaturan={parsedPengaturan} mapelList={mapelResult.results || []} />
+      {/* Simpan pengaturan tetap khusus peran administratif (guard server action). */}
+      {canManage && <PengaturanPanel pengaturan={parsedPengaturan} mapelList={mapelResult.results || []} />}
       <AnalitikClient dataSiswa={dataSiswa} pengaturan={parsedPengaturan} />
     </div>
   )
@@ -64,6 +67,9 @@ async function AnalitikDataFetcher() {
 export default async function AnalitikPage() {
   const user = await getCurrentUser()
   if (!user) redirect('/login')
+  const db = await getDB()
+  if (!(await checkFeatureAccess(db, user.id, 'analitik'))) redirect('/dashboard')
+  const canManage = (await getUserRoles(db, user.id)).some(role => (ADMINISTRATIVE_ROLES as readonly string[]).includes(role))
 
   return (
     <div className="space-y-4 animate-in fade-in duration-500 pb-12">
@@ -74,7 +80,7 @@ export default async function AnalitikPage() {
         iconColor="text-violet-500"
       />
       <Suspense fallback={<PageLoading text="Memuat data warehouse nilai..." />}>
-        <AnalitikDataFetcher />
+        <AnalitikDataFetcher canManage={canManage} />
       </Suspense>
     </div>
   )

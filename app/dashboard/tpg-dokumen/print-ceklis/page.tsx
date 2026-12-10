@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import type { CSSProperties } from 'react'
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { ensureTpgSchema } from '@/lib/tpg-schema'
 import { monthName, previousMonthPeriod, TPG_CKH_ROLES } from '@/lib/tpg'
 import { todayWIB } from '@/lib/time'
@@ -44,6 +44,7 @@ export default async function PrintCeklisPage({ searchParams }: PageProps) {
   if (!authUser) redirect('/login')
 
   const db = await getDB()
+  if (!(await checkFeatureAccess(db, authUser.id, 'tpg-dokumen'))) redirect('/dashboard')
   await ensureTpgSchema(db)
 
   const roles = await getUserRoles(db, authUser.id)

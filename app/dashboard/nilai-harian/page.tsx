@@ -16,6 +16,7 @@ export default async function NilaiHarianPage() {
   if (!user) redirect('/login')
 
   const db = await getDB()
+  if (!(await checkFeatureAccess(db, user.id, 'nilai-harian'))) redirect('/dashboard')
   const userRoles = await getUserRoles(db, user.id)
   const isSuperAdmin = userRoles.includes('super_admin')
 

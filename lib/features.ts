@@ -144,6 +144,7 @@ const resolveUserAccessContext = cache(async (db: D1Database, userId: string): P
       if (structuralId !== 'jbt_waka_kurikulum') {
         allowed.delete('audit-akses-agenda')
         allowed.delete('monitoring-agenda')
+        allowed.delete('cuti-guru')
       }
     }
   }
@@ -164,8 +165,10 @@ const resolveUserAccessContext = cache(async (db: D1Database, userId: string): P
     for (const item of MENU_ITEMS) allowed.add(item.id)
   }
 
-  if (!isPlayReviewerRole(roles) && (roles.includes('super_admin') || isCurriculumDeputy)) allowed.add('cuti-guru')
-  else allowed.delete('cuti-guru')
+  // Default: Super Admin & Waka Kurikulum. Peran/user lain dapat diberi akses lewat
+  // Manajemen Fitur (role_features / grant) — jangan dihapus paksa di sini.
+  if (isPlayReviewerRole(roles)) allowed.delete('cuti-guru')
+  else if (roles.includes('super_admin') || isCurriculumDeputy) allowed.add('cuti-guru')
 
   // Dokumentasi bersifat universal untuk semua user internal.
   if (roles.length === 0 || roles.some(role => role !== 'orang_tua')) {

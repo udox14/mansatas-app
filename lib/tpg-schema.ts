@@ -1,4 +1,5 @@
 import { ensureSchemaOnce } from '@/lib/schema-guard'
+import { isFeatureUnconfigured } from '@/lib/role-feature-seed'
 import { CKH_SIGNATURE_PREFERENCE_SCHEMA } from '@/lib/ckh-signature-preference'
 
 export async function ensureTpgSchema(db: D1Database) {
@@ -48,6 +49,8 @@ export async function ensureTpgSchemaInner(db: D1Database) {
     'super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru', 'wali_kelas',
     'guru_bk', 'guru_piket', 'guru_tahfidz', 'operator', 'pramubakti', 'satpam',
   ]
+  // Seed akses default hanya saat fitur belum pernah dikonfigurasi di Manajemen Fitur.
+  if (!(await isFeatureUnconfigured(db, 'tpg-dokumen'))) return
   await db.batch(roles.map(role => (
     db.prepare('INSERT OR IGNORE INTO role_features (role, feature_id) VALUES (?, ?)')
       .bind(role, 'tpg-dokumen')

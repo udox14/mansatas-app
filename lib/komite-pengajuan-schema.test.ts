@@ -33,7 +33,8 @@ beforeEach(() => {
       async run() {
         if (failTransition && sql.includes('SET workflow_version=2')) throw new Error('transition failure')
         return { meta:{ changes:sqlite.prepare(sql).run(...args).changes } }
-      } }
+      },
+      async first() { return (sqlite.prepare(sql).get(...args) as Record<string, unknown> | undefined) ?? null } }
   }, async batch(statements: { run(): Promise<unknown> }[]) {
     sqlite.exec('BEGIN')
     try { const result=[]; for (const stmt of statements) result.push(await stmt.run()); sqlite.exec('COMMIT'); return result }

@@ -5,19 +5,31 @@ import { currentTimeWIB, todayWIB } from '@/lib/time'
 import { getSystemSettingBoolean, getSystemSettingNumber, SYSTEM_SETTING_KEYS } from '@/lib/system-settings'
 import { buildPbItems, pbDates, PB_DAILY, PB_MONTHLY, DEFAULT_PB_SLOTS, type PbHoliday, type PbJob, type PbLeave, type PbMember, type PbReport, type PbVersion } from './pramubakti'
 
+/**
+ * Buka/lihat modul Pramubakti mengikuti Manajemen Fitur (feature read).
+ * Aksi tulis tetap dibatasi per peran/jabatan: laporan oleh akun Pramubakti,
+ * pengaturan oleh admin, kelola monitoring oleh admin atau Wakamad Sarana Prasarana.
+ */
 export async function requirePbAccess(mode: 'self' | 'monitor' | 'settings', write = false) {
   const feature = mode === 'self' ? 'pelaporan-pramubakti' : mode === 'monitor' ? 'monitoring-pramubakti' : 'settings-pramubakti'
   const actor = await requireActionAccess(feature, write ? (mode === 'self' ? 'create' : 'update') : 'read')
   const db = await getDB()
   if (actor.kind !== 'staff') throw new Error('Akses pegawai diperlukan.')
+  if (!write) return { db, actor }
   if (mode === 'self' && !actor.roles.includes('pramubakti') && !actor.roles.includes('super_admin')) throw new Error('Pelaporan hanya untuk akun Pramubakti. Gunakan monitoring untuk mengelola laporan.')
   if (mode === 'settings' && !actor.roles.some(r => ['super_admin', 'admin_tu'].includes(r))) throw new Error('Pengaturan hanya dapat dikelola admin.')
-  if (mode === 'monitor') {
-    const allowed = actor.roles.some(r => ['super_admin', 'admin_tu', ...(!write ? ['kepsek'] : [])].includes(r))
-    const sarana = await db.prepare('SELECT jabatan_struktural_id FROM "user" WHERE id=?').bind(actor.id).first<{ jabatan_struktural_id: string }>()
-    if (!allowed && !(actor.roles.includes('wakamad') && sarana?.jabatan_struktural_id === 'jbt_waka_sarpras')) throw new Error('Monitoring ini khusus Wakamad Sarana Prasarana dan pengelola yang berwenang.')
+  if (mode === 'monitor' && !(await canManagePbMonitoring(db, actor.id, actor.roles))) {
+    throw new Error('Monitoring ini khusus Wakamad Sarana Prasarana dan pengelola yang berwenang.')
   }
   return { db, actor }
+}
+
+/** Hak kelola monitoring (izin/sakit/koreksi): admin atau Wakamad Sarana Prasarana. */
+export async function canManagePbMonitoring(db: D1Database, userId: string, roles: string[]) {
+  if (roles.some(r => ['super_admin', 'admin_tu'].includes(r))) return true
+  if (!roles.includes('wakamad')) return false
+  const sarana = await db.prepare('SELECT jabatan_struktural_id FROM "user" WHERE id=?').bind(userId).first<{ jabatan_struktural_id: string }>()
+  return sarana?.jabatan_struktural_id === 'jbt_waka_sarpras'
 }
 
 export async function isPramubakti(db: D1Database, userId: string) { return (await getUserRoles(db, userId)).includes('pramubakti') }

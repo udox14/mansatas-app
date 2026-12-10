@@ -1,4 +1,5 @@
 import { getUserRoles } from '@/lib/features'
+import { isFeatureUnconfigured } from '@/lib/role-feature-seed'
 import { ensureActivityLogTables } from '@/lib/activity-log'
 
 export const KOMITE_VERIFIER_KEY = 'komite_verifier_user_id'
@@ -191,6 +192,12 @@ export async function ensureKomitePengajuanSchema(db: D1Database) {
     db.prepare(`INSERT OR IGNORE INTO master_roles (value,label,is_custom) VALUES ('pembina_ekstrakurikuler','Pembina Ekstrakurikuler',0)`),
     db.prepare(`INSERT OR IGNORE INTO master_roles (value,label,is_custom) VALUES ('ketua_komite','Ketua Komite',0)`),
     db.prepare(`INSERT OR IGNORE INTO master_roles (value,label,is_custom) VALUES ('anggota_komite','Anggota Komite',0)`),
+  ])
+
+  // Seed akses default hanya saat fitur belum pernah dikonfigurasi; setelah itu
+  // Manajemen Fitur menjadi sumber kebenaran (pencabutan tidak dikembalikan otomatis).
+  if (!(await isFeatureUnconfigured(db, KOMITE_FEATURE_ID))) return
+  await db.batch([
     ...['super_admin','kepsek','wakamad','pembina_ekstrakurikuler','bendahara_komite','ketua_komite','anggota_komite'].map(role =>
       db.prepare('INSERT OR IGNORE INTO role_features (role,feature_id) VALUES (?,?)').bind(role, KOMITE_FEATURE_ID)
     ),

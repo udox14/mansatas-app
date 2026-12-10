@@ -139,11 +139,12 @@ export function SiswaClient({ initialData, kelasList, currentUser }: { initialDa
   const canExport = isAdminTu || isKepsekWakamad
 
   // Function to determine if a specific student row is allowed to be opened to its detail page
+  // Cakupan dihitung di server (lib/student-detail-access); server tetap memeriksa ulang.
+  const detailScope = currentUser?.detailScope as { global: boolean; classIds?: string[] } | undefined
   const hasDetailAccess = (s: any) => {
-    if (isAdminTu || isKepsekWakamad) return true
-    if (roles.includes('wali_kelas') && s.kelas?.wali_kelas_id === currentUser?.id) return true
-    if (roles.includes('guru_bk')) return true // They might be BP for this class. Server will do strict cross-check.
-    return false
+    if (detailScope?.global) return true
+    const kelasId = s.kelas_id || s.kelas?.id
+    return !!kelasId && !!detailScope?.classIds?.includes(kelasId)
   }
 
   const angkatanList = Array.from(new Set(initialData.map(s => s.tahun_masuk).filter(Boolean))).sort((a, b) => b - a)

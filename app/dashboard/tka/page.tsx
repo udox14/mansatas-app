@@ -1,6 +1,8 @@
 // Lokasi: app/dashboard/tka/page.tsx
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/utils/auth/server'
+import { getDB } from '@/utils/db-server'
+import { checkFeatureAccess } from '@/lib/features'
 import { getInitialDataTka } from './actions'
 import { TkaClient } from './components/tka-client'
 import { ClipboardList } from 'lucide-react'
@@ -9,14 +11,13 @@ import { PageHeader } from '@/components/layout/page-header'
 export const metadata = { title: 'Tes Kemampuan Akademik - MANSATAS App' }
 export const dynamic = 'force-dynamic'
 
-const ALLOWED_ROLES = ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru_bk']
-
 export default async function TkaPage() {
   const user = await getCurrentUser()
   if (!user) redirect('/login')
 
-  const role = (user as any).role ?? ''
-  if (!ALLOWED_ROLES.includes(role)) redirect('/dashboard')
+  // Akses modul mengikuti Manajemen Fitur; cakupan kelas dibatasi di actions.
+  const db = await getDB()
+  if (!(await checkFeatureAccess(db, user.id, 'tka'))) redirect('/dashboard')
 
   const { tahunAjaranAktif, kelasList } = await getInitialDataTka()
 

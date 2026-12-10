@@ -4,12 +4,11 @@ import { revalidatePath } from 'next/cache'
 import { agendaAuditPhoneSql } from '@/lib/agenda-audit-device'
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { logActivity } from '@/lib/activity-log'
 import {
   calculateAgendaAccessRisk,
   canManageAgendaAccessAudit,
-  canViewAgendaAccessAudit,
   dateKeyWIB,
   ensureAgendaAccessAuditSchema,
   HISTORICAL_AUDIT_START_DATE,
@@ -59,10 +58,9 @@ async function requireAgendaAuditViewer() {
   const user = await getCurrentUser()
   if (!user) return null
   const db = await getDB()
-  const roles = await getUserRoles(db, user.id)
-  const structural = await db.prepare('SELECT jabatan_struktural_id FROM "user" WHERE id = ?')
-    .bind(user.id).first<{ jabatan_struktural_id: string | null }>()
-  const allowed = canViewAgendaAccessAudit(roles, structural?.jabatan_struktural_id)
+  // Lihat audit mengikuti Manajemen Fitur. Default Wakamad non-kurikulum sudah
+  // dikecualikan di getUserAllowedFeatures; grant per-user tetap dihormati.
+  const [roles, allowed] = await Promise.all([getUserRoles(db, user.id), checkFeatureAccess(db, user.id, 'audit-akses-agenda')])
   if (!allowed) return null
   await ensureAgendaAccessAuditSchema(db)
   await ensureStaffDeviceSessionsSchema(db)

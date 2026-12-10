@@ -2,7 +2,8 @@ import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
 import { RapatClient } from './components/RapatClient'
 import { formatTanggalPanjang } from '@/lib/time'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
+import { redirect } from 'next/navigation'
 import { ALL_ROLES } from '@/config/menu'
 import { PageHeader } from '@/components/layout/page-header'
 import { getAllUsersForCheckbox } from './actions'
@@ -14,6 +15,7 @@ export default async function RapatPage() {
   if (!user) return null
 
   const db = await getDB()
+  if (!(await checkFeatureAccess(db, user.id, 'rapat'))) redirect('/dashboard')
 
   // 1. Undangan Masuk (sebagai peserta)
   const undanganMasukRaw = await db.prepare(`

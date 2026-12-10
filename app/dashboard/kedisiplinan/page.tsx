@@ -133,7 +133,7 @@ export default async function KedisiplinanPage({
     getUserRoles(db, user.id),
   ])
   const currentUser = { id: user.id, role, roles, nama: (user as any).nama_lengkap ?? user.name ?? '' }
-  const isAdmin = ['super_admin', 'admin_tu', 'kepsek'].includes(role)
+  const isAdmin = roles.some(r => ['super_admin', 'admin_tu', 'kepsek'].includes(r))
   const innerDisciplineTab = activeTab === 'kamus' || activeTab === 'klarifikasi' ? activeTab : 'riwayat'
   const taAktif = await getActiveDisciplineYear(db)
   if (!taAktif && activeTab === 'analitik') return (

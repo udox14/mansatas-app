@@ -4,7 +4,7 @@ import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { getCurrentUser } from '@/utils/auth/server'
 import { getDB } from '@/utils/db-server'
-import { getUserRoles } from '@/lib/features'
+import { checkFeatureAccess, getUserRoles } from '@/lib/features'
 import { ensureActivityLogTables } from '@/lib/activity-log'
 
 export type ActivityLogRow = {
@@ -44,13 +44,20 @@ export type ActivityLogFilters = {
   pageSize?: number
 }
 
+/** Lihat log mengikuti Manajemen Fitur (fitur log-aktivitas). */
 export async function requireActivityLogAdmin() {
   const user = await getCurrentUser()
   if (!user) return null
   const db = await getDB()
-  const roles = await getUserRoles(db, user.id)
-  if (!roles.includes('super_admin')) return null
+  const [roles, allowed] = await Promise.all([getUserRoles(db, user.id), checkFeatureAccess(db, user.id, 'log-aktivitas')])
+  if (!allowed) return null
   return { user, db, roles }
+}
+
+/** Pembersihan log bersifat destruktif: tetap khusus Super Admin. */
+async function requireActivityLogPurger() {
+  const ctx = await requireActivityLogAdmin()
+  return ctx && ctx.roles.includes('super_admin') ? ctx : null
 }
 
 export async function getActivityLogs(filters: ActivityLogFilters = {}) {
@@ -113,7 +120,7 @@ export async function getActivityLogTargets(logId: string) {
 }
 
 export async function previewActivityLogPurge(startDate: string, endDate: string) {
-  const ctx = await requireActivityLogAdmin()
+  const ctx = await requireActivityLogPurger()
   if (!ctx) return { error: 'Akses ditolak.', logsCount: 0, targetsCount: 0 }
   const range = normalizeRange(startDate, endDate)
   if (!range) return { error: 'Rentang tanggal tidak valid.', logsCount: 0, targetsCount: 0 }
@@ -141,7 +148,7 @@ export async function previewActivityLogPurge(startDate: string, endDate: string
 }
 
 export async function purgeActivityLogs(formData: FormData) {
-  const ctx = await requireActivityLogAdmin()
+  const ctx = await requireActivityLogPurger()
   if (!ctx) return { error: 'Akses ditolak.' }
   const startDate = String(formData.get('startDate') || '')
   const endDate = String(formData.get('endDate') || '')
@@ -193,7 +200,7 @@ export async function purgeActivityLogs(formData: FormData) {
 }
 
 export async function getActivityLogPurgeRuns() {
-  const ctx = await requireActivityLogAdmin()
+  const ctx = await requireActivityLogPurger()
   if (!ctx) return []
   await ensureActivityLogTables(ctx.db)
   const rows = await ctx.db.prepare(`

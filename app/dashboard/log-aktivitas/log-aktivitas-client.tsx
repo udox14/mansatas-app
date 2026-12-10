@@ -42,7 +42,7 @@ type DetailTarget = {
   metadata_json: string | null
 }
 
-export function LogAktivitasClient({ logs, total, modules, actions, entityTypes, filters }: Props) {
+export function LogAktivitasClient({ logs, total, modules, actions, entityTypes, filters, canPurge = false }: Props & { canPurge?: boolean }) {
   const router = useRouter()
   const [selected, setSelected] = useState<ActivityLogRow | null>(null)
   const [targets, setTargets] = useState<DetailTarget[]>([])
@@ -167,10 +167,12 @@ export function LogAktivitasClient({ logs, total, modules, actions, entityTypes,
             <RotateCcw className="mr-2 h-4 w-4" />
             Reset
           </Button>
-          <Button type="button" variant="destructive" onClick={() => setPurgeOpen(true)}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            Bersihkan Log
-          </Button>
+          {canPurge && (
+            <Button type="button" variant="destructive" onClick={() => setPurgeOpen(true)}>
+              <Trash2 className="mr-2 h-4 w-4" />
+              Bersihkan Log
+            </Button>
+          )}
         </div>
       </form>
 

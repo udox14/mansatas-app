@@ -45,6 +45,7 @@ export default async function LogAktivitasPage({
         actions={data.actions}
         entityTypes={data.entityTypes}
         filters={filters}
+        canPurge={ctx.roles.includes('super_admin')}
       />
     </div>
   )

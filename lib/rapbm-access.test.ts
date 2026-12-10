@@ -23,10 +23,15 @@ describe('RAPBM access policy',()=>{
     await expect(requireRapbmAccess('create')).rejects.toMatchObject({status:403})
     await expect(requireRapbmAccess('update')).rejects.toMatchObject({status:403})
   })
-  it.each(['wakamad','guru','orang_tua','pembina_ekstrakurikuler'])('rejects %s without an allowed committee role',async role=>{
+  it.each(['wakamad','guru','pembina_ekstrakurikuler'])('lets %s read when granted in Manajemen Fitur, never manage',async role=>{
     state.roles=[role]
+    expect((await requireRapbmAccess()).canManage).toBe(false)
+    await expect(requireRapbmAccess('create')).rejects.toMatchObject({status:403})
+    await expect(requireRapbmAccess('update')).rejects.toMatchObject({status:403})
+  })
+  it.each(['wakamad','guru','orang_tua','pembina_ekstrakurikuler'])('rejects %s when the feature is not granted',async role=>{
+    state.roles=[role];state.read=false
     await expect(requireRapbmAccess()).rejects.toMatchObject({status:403})
-    expect(state.schema).not.toHaveBeenCalled()
   })
   it('honors feature revocation and read-only permissions',async()=>{
     state.read=false;await expect(requireRapbmAccess()).rejects.toMatchObject({status:403})

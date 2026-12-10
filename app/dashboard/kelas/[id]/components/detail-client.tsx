@@ -9,7 +9,7 @@ import { TambahSiswaModal } from './tambah-siswa-modal'
 
 type SiswaType = { id: string; nisn: string; nama_lengkap: string; jenis_kelamin: string; status: string }
 
-export function DetailKelasClient({ siswaData, kelasId, tingkatKelas }: { siswaData: SiswaType[]; kelasId: string; tingkatKelas: number }) {
+export function DetailKelasClient({ siswaData, kelasId, tingkatKelas, canManage = false }: { siswaData: SiswaType[]; kelasId: string; tingkatKelas: number; canManage?: boolean }) {
   const [searchTerm, setSearchTerm] = useState('')
   const [isMutasiOpen, setIsMutasiOpen] = useState(false)
   const [selectedSiswa, setSelectedSiswa] = useState<SiswaType | null>(null)
@@ -44,7 +44,7 @@ export function DetailKelasClient({ siswaData, kelasId, tingkatKelas }: { siswaD
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
           <Input placeholder="Cari siswa..." className="pl-8 h-8 text-sm rounded-md" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
         </div>
-        <TambahSiswaModal kelasId={kelasId} />
+        {canManage && <TambahSiswaModal kelasId={kelasId} />}
       </div>
 
       <div className="bg-surface rounded-lg border border-surface overflow-hidden">
@@ -70,12 +70,12 @@ export function DetailKelasClient({ siswaData, kelasId, tingkatKelas }: { siswaD
                   <span className={`font-bold px-1.5 py-0.5 rounded text-[10px] ${s.jenis_kelamin === 'L' ? 'bg-blue-50 text-blue-700' : 'bg-pink-50 text-pink-700'}`}>{s.jenis_kelamin}</span>
                 </TableCell>
                 <TableCell className="text-right px-4 py-2.5">
-                  <button
+                  {canManage && <button
                     onClick={() => { setSelectedSiswa(s); setIsMutasiOpen(true) }}
                     className="flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800 ml-auto opacity-0 group-hover:opacity-100 transition-opacity"
                   >
                     <ArrowLeftRight className="h-3 w-3" /> Mutasi
-                  </button>
+                  </button>}
                 </TableCell>
               </TableRow>
             ))}
@@ -83,7 +83,7 @@ export function DetailKelasClient({ siswaData, kelasId, tingkatKelas }: { siswaD
         </Table>
       </div>
 
-      <MutasiModal isOpen={isMutasiOpen} onClose={() => setIsMutasiOpen(false)} siswa={selectedSiswa} currentKelasId={kelasId} tingkat={tingkatKelas} />
+      {canManage && <MutasiModal isOpen={isMutasiOpen} onClose={() => setIsMutasiOpen(false)} siswa={selectedSiswa} currentKelasId={kelasId} tingkat={tingkatKelas} />}
     </div>
   )
 }

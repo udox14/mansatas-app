@@ -7,6 +7,7 @@ import { ChevronLeft } from 'lucide-react'
 import { DetailSiswaClient } from './components/detail-client'
 import { loadSanksiList } from '@/lib/sanksi-service'
 import { checkFeatureAccess, getUserRoles } from '@/lib/features'
+import { canOpenStudentDetail, loadStudentDetailScope } from '@/lib/student-detail-access'
 import { ensureRiwayatKelasSnapshotColumns } from '@/lib/riwayat-kelas'
 import { getStudentNotes } from '@/lib/student-notes'
 import { formatDisciplineHistoryRow, formatDisciplinePeriod, getActiveDisciplineYear, loadDisciplineHistory, loadPublishedDisciplineTotals } from '@/lib/discipline-history'
@@ -29,9 +30,9 @@ export default async function DetailSiswaPage({
 
   const db = await getDB()
   await ensureRiwayatKelasSnapshotColumns(db)
-  const userRoles = await getUserRoles(db, user.id)
-  const isAdminTu = userRoles.some(role => ['super_admin', 'admin_tu'].includes(role))
-  const isKepsekWakamad = userRoles.some(role => ['kepsek', 'wakamad'].includes(role))
+  const [userRoles, canOpenModule] = await Promise.all([getUserRoles(db, user.id), checkFeatureAccess(db, user.id, 'siswa')])
+  // Buka modul mengikuti Manajemen Fitur; cakupan siswa dibatasi oleh loadStudentDetailScope.
+  if (!canOpenModule) redirect('/dashboard')
 
   const siswa = await db.prepare(`
     SELECT
@@ -51,20 +52,7 @@ export default async function DetailSiswaPage({
     )
   }
 
-  let isAuthorized = false
-  if (isAdminTu || isKepsekWakamad) {
-    isAuthorized = true
-  } else if (siswa.kelas_id) {
-    if (userRoles.includes('wali_kelas')) {
-      const isWali = await db.prepare('SELECT id FROM kelas WHERE id = ? AND wali_kelas_id = ?').bind(siswa.kelas_id, user.id).first()
-      if (isWali) isAuthorized = true
-    }
-
-    if (!isAuthorized && userRoles.includes('guru_bk')) {
-      const isBk = await db.prepare('SELECT id FROM kelas_binaan_bk WHERE kelas_id = ? AND guru_bk_id = ?').bind(siswa.kelas_id, user.id).first()
-      if (isBk) isAuthorized = true
-    }
-  }
+  const isAuthorized = canOpenStudentDetail(await loadStudentDetailScope(db, user.id, userRoles), siswa.kelas_id)
 
   if (!isAuthorized) {
     redirect('/dashboard/siswa')

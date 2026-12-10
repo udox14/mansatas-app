@@ -1,6 +1,8 @@
 // Lokasi: app/dashboard/plotting/page.tsx
 import { Suspense } from 'react'
 import { getCurrentUser } from '@/utils/auth/server'
+import { getDB } from '@/utils/db-server'
+import { checkFeatureAccess } from '@/lib/features'
 import { parseJsonCol } from '@/utils/db'
 import { redirect } from 'next/navigation'
 import { TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -180,6 +182,8 @@ export default async function PlottingPage({
 }) {
   const user = await getCurrentUser()
   if (!user) redirect('/login')
+  // Buka/lihat mengikuti Manajemen Fitur; aksi simpan plotting tetap khusus peran administratif.
+  if (!(await checkFeatureAccess(await getDB(), user.id, 'plotting'))) redirect('/dashboard')
 
   const sp = await searchParams
   const currentTab = sp.tab || 'siswa_baru'

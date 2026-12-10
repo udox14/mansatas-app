@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation'
 import { getUserRoles, checkFeatureAccess } from '@/lib/features'
 import { SiswaClient } from './components/siswa-client'
 import { PageLoading } from '@/components/layout/page-loading'
+import { loadStudentDetailScope } from '@/lib/student-detail-access'
 import { PageHeader } from '@/components/layout/page-header'
 
 export const metadata = { title: 'Data Siswa - MANSATAS App' }
@@ -17,12 +18,12 @@ async function SiswaDataFetcher({ userId, userRoles }: {
 }) {
   const db = await getDB()
 
-  const [kelasResult, siswaResult] = await Promise.all([
+  const [kelasResult, siswaResult, detailScope] = await Promise.all([
     db.prepare(
       'SELECT id, tingkat, nomor_kelas, kelompok, wali_kelas_id FROM kelas ORDER BY tingkat ASC, CAST(nomor_kelas AS INTEGER) ASC, kelompok ASC'
     ).all<any>(),
     // Direktori siswa dapat dibaca oleh setiap pengguna yang memiliki akses modul.
-    // Halaman detail tetap memeriksa kewenangan role secara terpisah.
+    // Halaman detail dibatasi cakupan kelas (lib/student-detail-access).
     db.prepare(`
       SELECT s.id, s.nisn, s.nama_lengkap, s.jenis_kelamin, s.status, s.foto_url,
         s.tempat_tinggal, s.kelas_id, s.tahun_masuk,
@@ -32,6 +33,7 @@ async function SiswaDataFetcher({ userId, userRoles }: {
       WHERE s.status != 'dihapus'
       ORDER BY s.nama_lengkap ASC
     `).all<any>(),
+    loadStudentDetailScope(db, userId, userRoles),
   ])
 
   const formattedSiswaData = (siswaResult.results || []).map((s: any) => ({
@@ -57,7 +59,7 @@ async function SiswaDataFetcher({ userId, userRoles }: {
     <SiswaClient
       initialData={formattedSiswaData}
       kelasList={kelasResult.results || []}
-      currentUser={{ id: userId, roles: userRoles }}
+      currentUser={{ id: userId, roles: userRoles, detailScope }}
     />
   )
 }

@@ -65,7 +65,7 @@ function normalizeJurusan(value: string | null | undefined) {
 }
 
 export async function getTahunAjaranList() {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   const db = await getDB()
   const rows = await db
     .prepare('SELECT id, nama, semester, is_active, daftar_jurusan FROM tahun_ajaran ORDER BY nama ASC, semester ASC')
@@ -98,7 +98,7 @@ async function resolvePlottingContext(db: D1Database, context?: PlottingContext)
 // 1. AMBIL TAHUN AJARAN AKTIF
 // ============================================================
 export async function getTahunAjaranAktif() {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   const db = await getDB()
   let ta = await db
     .prepare('SELECT id, nama, semester FROM tahun_ajaran WHERE is_active = 1 LIMIT 1')
@@ -120,7 +120,7 @@ export async function getTahunAjaranAktif() {
 // 2. SISWA BELUM PUNYA KELAS
 // ============================================================
 export async function getSiswaBelumAdaKelas() {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   const db = await getDB()
   const result = await db
     .prepare(
@@ -136,7 +136,7 @@ export async function getSiswaBelumAdaKelas() {
 // 3. KELAS BERDASARKAN TINGKAT
 // ============================================================
 export async function getKelasByTingkat(tingkat: number, tahun_ajaran_id?: string) {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   const db = await getDB()
   await ensureRiwayatKelasSnapshotColumns(db)
   const { target } = await resolvePlottingContext(db, { target_tahun_ajaran_id: tahun_ajaran_id })
@@ -182,7 +182,7 @@ export async function getSiswaByTingkat(
   source_tahun_ajaran_id?: string,
   target_tahun_ajaran_id?: string
 ) {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   const db = await getDB()
   await ensurePlottingPenjurusanDraftTable(db)
   await ensureRiwayatKelasSnapshotColumns(db)
@@ -248,7 +248,7 @@ export async function getSiswaByTingkat(
 }
 
 export async function getSiswaLulusByRiwayatTingkat(tingkat: number) {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   const db = await getDB()
   await ensureRiwayatKelasSnapshotColumns(db)
   const ta = await getTahunAjaranAktif()
@@ -626,7 +626,7 @@ export async function getPlottingExportData(
   target_tahun_ajaran_id: string,
   tingkat: number[]
 ) {
-  await requireActionAccess('plotting', 'read', { allowedRoles: ADMINISTRATIVE_ROLES })
+  await requireActionAccess('plotting', 'read')
   if (!tingkat.length) return { data: [] }
 
   const db = await getDB()
