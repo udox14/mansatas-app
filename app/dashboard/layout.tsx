@@ -152,7 +152,11 @@ export default async function DashboardLayout({
   const shortcutIds = resolveDashboardShortcuts(storedShortcuts, navLinks, menuGroups, [...new Set([primaryRole, ...userRoles])])
 
   return (
-    <DashboardGuideProvider>
+    <DashboardGuideProvider
+      userRoles={userRoles}
+      primaryRole={primaryRole}
+      allowedFeatures={allowedFeatures}
+    >
     <DashboardShell printContent={<Suspense fallback={<PageSkeleton />}>{children}</Suspense>}>
     <DashboardNavigationProvider key={user.id} menus={menus} groups={menuGroups} initialShortcutIds={shortcutIds} readOnly={isPlayReviewer}>
     <div className="flex h-[100dvh] w-full overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">

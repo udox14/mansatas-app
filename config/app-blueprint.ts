@@ -542,22 +542,29 @@ export type CoreWorkflow = {
 export const CORE_WORKFLOWS: CoreWorkflow[] = [
   {
     id: 'flow-panduan-kontekstual-dashboard',
-    title: 'Panduan Kontekstual Dashboard',
-    subtitle: 'Tour singkat sesuai halaman dashboard yang sedang dibuka',
-    description: 'Pengguna staf dapat membuka ulang tour dari ikon tanda tanya di header. Panduan menyorot judul, tab, filter, data, dan aksi yang tersedia di halaman aktif; isi langkah mengikuti modul dan elemen yang tampil untuk peran pengguna.',
+    title: 'Pusat Bantuan & Panduan Kontekstual',
+    subtitle: 'Drawer cara pakai, hak akses peran, aturan penting, masalah-solusi, dan tur layar di setiap halaman',
+    description: 'Menekan ikon tanda tanya (?) di header atau beranda akan membuka Pusat Bantuan khusus untuk halaman yang sedang aktif. Pengguna staf dapat melihat kewenangan perannya, langkah penggunaan, aturan sistem, daftar masalah umum beserta solusinya, mencari bantuan lintas modul, serta menjalankan Tur Layar visual opsional.',
     steps: [
       {
         step: 1,
         actor: 'Pengguna Staf',
-        title: 'Buka Panduan Halaman',
-        action: 'Tekan ikon tanda tanya di header halaman atau beranda dashboard untuk memulai panduan kontekstual.',
+        title: 'Buka Pusat Bantuan Halaman',
+        action: 'Tekan ikon tanda tanya (?) di header halaman, beranda dashboard, atau toolbar cetak untuk membuka panel panduan sesuai rute yang sedang dibuka.',
         module: '/dashboard',
       },
       {
         step: 2,
         actor: 'Sistem MANSATAS',
-        title: 'Ikuti Langkah yang Tersedia',
-        action: 'Sistem menyorot bagian halaman yang relevan seperti tab, filter, data, atau aksi sesuai tampilan dan akses pengguna. Tour dapat dilanjutkan, kembali, dilewati, ditutup, dan dijalankan ulang kapan saja.',
+        title: 'Tampilkan Panduan Peka Peran & Masalah-Solusi',
+        action: 'Panel memuat cara pakai langkah demi langkah, penjelasan tab, kewenangan peran yang sedang login, aturan penting, dan FAQ masalah-solusi tanpa membebani halaman lain.',
+        module: '/dashboard',
+      },
+      {
+        step: 3,
+        actor: 'Pengguna Staf',
+        title: 'Cari Lintas Modul atau Mulai Tur Layar',
+        action: 'Pengguna dapat mencari kata kunci kendala di halaman aktif maupun di seluruh modul untuk langsung melompat ke modul yang tepat, atau menekan tombol Tur Layar untuk sorotan visual interaktif.',
         module: '/dashboard',
       },
     ],
