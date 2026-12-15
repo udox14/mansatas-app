@@ -1,544 +1,758 @@
-// Lokasi: app/dashboard/akademik/analitik/components/analitik-client.tsx
+// Lokasi: app/dashboard/analitik/components/analitik-client.tsx
 'use client'
 
-import { useState, useMemo } from 'react'
-import Script from 'next/script'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMemo, useState } from 'react'
+import {
+  AlertCircle,
+  Award,
+  BarChart3,
+  ChevronRight,
+  Download,
+  FileSpreadsheet,
+  GraduationCap,
+  LineChart,
+  ListOrdered,
+  Loader2,
+  RotateCcw,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  TableProperties,
+  Users,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DataPagination } from '@/components/ui/data-pagination'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Search, Download, FileSpreadsheet, Loader2, Sparkles, AlertCircle, Filter } from 'lucide-react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog'
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
-import { importNilaiDariExcel } from '../actions'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { PageHeader } from '@/components/layout/page-header'
+import {
+  computeAnalitikSiswa,
+  filterAndSortAnalitik,
+  formatInteger,
+  formatScore,
+  getActiveMapelPerSmt,
+  getShortMapelLabel,
+  type AnalitikNilaiRekap,
+  type AnalitikPengaturan,
+  type AnalitikSiswaComputed,
+  type AnalitikSiswaRaw,
+  type AnalitikStatusFilter,
+  type AnalitikTab,
+} from '@/lib/analitik-kelulusan'
+import { DetailSiswaSheet } from './detail-siswa-sheet'
+import { ImportNilaiDialog } from './import-nilai-dialog'
+import { PengaturanSheet, type PengaturanSubTab } from './pengaturan-sheet'
 
-type SiswaData = {
+type MapelOption = {
   id: string
-  nisn: string
-  nama_lengkap: string
-  kelas_id: string
-  kelas: { tingkat: number, kelompok: string, nomor_kelas: string }
-  rekap_nilai_akademik: {
-    nilai_smt1: any, nilai_smt2: any, nilai_smt3: any, nilai_smt4: any, nilai_smt5: any, nilai_um: any
-  } | null
+  nama_mapel: string
+  kode_mapel: string | null
 }
 
-const getShortMapel = (nama: string) => {
-  const val = nama.toUpperCase().trim()
-  if (val.includes('BAHASA INDONESIA')) return 'BIND'
-  if (val.includes('BAHASA INGGRIS')) return 'BING'
-  if (val.includes('MATEMATIKA')) return 'MTK'
-  if (val.includes('PENDIDIKAN PANCASILA') || val === 'PPKN') return 'PP'
-  if (val.includes("QUR'AN") || val.includes('QURAN')) return 'QH'
-  if (val.includes('AKIDAH')) return 'AA'
-  if (val.includes('SEJARAH KEBUDAYAAN')) return 'SKI'
-  if (val.includes('FIKIH') || val.includes('FIQIH')) return 'FIK'
-  if (val.includes('JASMANI') || val.includes('PJOK')) return 'PJOK'
-  if (val.includes('PRAKARYA')) return 'PKWU'
-  if (val.includes('SENI')) return 'SB'
-  if (val.includes('BIOLOGI')) return 'BIO'
-  if (val.includes('FISIKA')) return 'FIS'
-  if (val.includes('KIMIA')) return 'KIM'
-  if (val.includes('EKONOMI')) return 'EKO'
-  if (val.includes('GEOGRAFI')) return 'GEO'
-  if (val.includes('SOSIOLOGI')) return 'SOS'
-  if (val.includes('SEJARAH')) return 'SEJ'
-  if (val.includes('IPA TERPADU')) return 'IPAT'
-  if (val.includes('IPS TERPADU')) return 'IPST'
+type ViewMode = 'ranking' | 'rincian'
 
-  const words = val.split(' ').filter(w => w.length > 0)
-  if (words.length === 1) return val.substring(0, 3) 
-  return words.map(w => w[0]).join('').substring(0, 4) 
-}
-
-export function AnalitikClient({ dataSiswa, pengaturan }: { dataSiswa: SiswaData[], pengaturan: any }) {
-  const [activeTab, setActiveTab] = useState('detail')
+export function AnalitikClient({
+  dataSiswa,
+  pengaturan,
+  mapelList,
+  kodeByMapel,
+  canManage,
+}: {
+  dataSiswa: AnalitikSiswaRaw[]
+  pengaturan: AnalitikPengaturan
+  mapelList: MapelOption[]
+  kodeByMapel: Record<string, string>
+  canManage: boolean
+}) {
+  const [activeTab, setActiveTab] = useState<AnalitikTab>('snbp')
+  const [viewMode, setViewMode] = useState<ViewMode>('ranking')
+  const [filterKelas, setFilterKelas] = useState<string>('ALL')
+  const [statusFilter, setStatusFilter] = useState<AnalitikStatusFilter>('ALL')
+  const [filterSemester, setFilterSemester] = useState<string>('ALL')
   const [searchTerm, setSearchTerm] = useState('')
-  
-  const [isImporting, setIsImporting] = useState(false)
-  const [targetImport, setTargetImport] = useState('nilai_smt1')
-  const [importLogs, setImportLogs] = useState<string[]>([])
-  const [importProgress, setImportProgress] = useState<{current: number, total: number, fileName: string} | null>(null)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number | 'semua'>(20)
 
-  const [filterKelas, setFilterKelas] = useState('NONE')
-  const [filterSemester, setFilterSemester] = useState('ALL')
-  const [currentPage, setCurrentPage] = useState(1)
-  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [isExporting, setIsExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
 
-  const mapelSNBP = pengaturan?.mapel_snbp || []
-  const mapelSPAN = pengaturan?.mapel_span || []
-  const bobotRapor = (pengaturan?.bobot_rapor || 60) / 100
-  const bobotUM = (pengaturan?.bobot_um || 40) / 100
+  const [pengaturanOpen, setPengaturanOpen] = useState(false)
+  const [pengaturanTab, setPengaturanTab] = useState<PengaturanSubTab>('snbp')
+  const [pengaturanSession, setPengaturanSession] = useState(0)
 
-  const kelasUnik = useMemo(() => {
-    const map = new Map()
-    dataSiswa.forEach(s => {
-      if (s.kelas) {
-        const label = `${s.kelas.tingkat}-${s.kelas.nomor_kelas} ${s.kelas.kelompok !== 'UMUM' ? s.kelas.kelompok : ''}`.trim()
-        map.set(s.kelas_id, label)
-      }
-    })
-    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true, sensitivity: 'base' }))
-  }, [dataSiswa])
+  const [importOpen, setImportOpen] = useState(false)
+  const [importSession, setImportSession] = useState(0)
 
-  useMemo(() => { setCurrentPage(1) }, [filterKelas, searchTerm, activeTab, itemsPerPage])
+  const [selectedSiswa, setSelectedSiswa] = useState<AnalitikSiswaComputed | null>(null)
 
-  const processedData = useMemo(() => {
-    const calculated = dataSiswa.map(s => {
-      const rekap = s.rekap_nilai_akademik || { nilai_smt1:{}, nilai_smt2:{}, nilai_smt3:{}, nilai_smt4:{}, nilai_smt5:{}, nilai_um:{} }
-      
-      const hitungNilai = (mapelPilihan: string[]) => {
-        if (mapelPilihan.length === 0) return { rata2: 0, jumlah: 0 }
-        let totalNilai = 0 
-        let jumlahPembagi = 0 
-        mapelPilihan.forEach((mp: string) => {
-          [rekap.nilai_smt1, rekap.nilai_smt2, rekap.nilai_smt3, rekap.nilai_smt4, rekap.nilai_smt5].forEach(smt => {
-            const val = Number(smt?.[mp])
-            if (val && val > 0) {
-              totalNilai += val
-              jumlahPembagi += 1
-            }
-          })
-        })
-        return { rata2: jumlahPembagi > 0 ? totalNilai / jumlahPembagi : 0, jumlah: totalNilai }
-      }
-
-      const snbp = hitungNilai(mapelSNBP)
-      const span = hitungNilai(mapelSPAN)
-      
-      let rataUM = 0
-      if (mapelSNBP.length > 0) {
-        let totUM = 0
-        let pembagiUM = 0
-        mapelSNBP.forEach((mp: string) => {
-          const val = Number(rekap.nilai_um?.[mp])
-          if (val && val > 0) {
-            totUM += val
-            pembagiUM += 1
-          }
-        })
-        rataUM = pembagiUM > 0 ? totUM / pembagiUM : 0
-      }
-
-      const nilaiAkhir = (snbp.rata2 * bobotRapor) + (rataUM * bobotUM)
-
-      return {
-        ...s,
-        namaKelas: s.kelas ? `${s.kelas.tingkat}-${s.kelas.nomor_kelas} ${s.kelas.kelompok!=='UMUM'?s.kelas.kelompok:''}` : 'Belum Ada',
-        rataSnbp: parseFloat(snbp.rata2.toFixed(2)),
-        jumlahSnbp: snbp.jumlah,
-        rataSpan: parseFloat(span.rata2.toFixed(2)),
-        jumlahSpan: span.jumlah,
-        rataUM: parseFloat(rataUM.toFixed(2)),
-        nilaiAkhir: parseFloat(nilaiAkhir.toFixed(2)),
-        rankSnbp: 0, rankSpan: 0, rankIjazah: 0
-      }
-    })
-
-    const sortedSnbp = [...calculated].sort((a, b) => b.rataSnbp - a.rataSnbp)
-    sortedSnbp.forEach((s, idx) => { const obj = calculated.find(x => x.id === s.id); if (obj) obj.rankSnbp = idx + 1; })
-
-    const sortedSpan = [...calculated].sort((a, b) => b.rataSpan - a.rataSpan)
-    sortedSpan.forEach((s, idx) => { const obj = calculated.find(x => x.id === s.id); if (obj) obj.rankSpan = idx + 1; })
-
-    const sortedIjazah = [...calculated].sort((a, b) => b.nilaiAkhir - a.nilaiAkhir)
-    sortedIjazah.forEach((s, idx) => { const obj = calculated.find(x => x.id === s.id); if (obj) obj.rankIjazah = idx + 1; })
-
-    return calculated
-  }, [dataSiswa, mapelSNBP, mapelSPAN, bobotRapor, bobotUM])
-
-  const kuota40Persen = Math.floor(processedData.length * 0.4)
-  const eligibleSnbpIds = new Set([...processedData].sort((a,b) => b.rataSnbp - a.rataSnbp).slice(0, kuota40Persen).map(s => s.id))
-
-  const finalFilteredData = useMemo(() => {
-    if (filterKelas === 'NONE') return []
-
-    let data = processedData
-    if (filterKelas !== 'ALL') {
-      data = data.filter(s => s.kelas_id === filterKelas)
-    }
-    if (searchTerm) {
-      data = data.filter(s => s.nama_lengkap.toLowerCase().includes(searchTerm.toLowerCase()) || s.nisn.includes(searchTerm))
-    }
-
-    if (activeTab === 'span' || activeTab === 'detail_span') data = data.sort((a, b) => a.rankSpan - b.rankSpan)
-    else if (activeTab === 'ijazah') data = data.sort((a, b) => a.rankIjazah - b.rankIjazah)
-    else data = data.sort((a, b) => a.rankSnbp - b.rankSnbp)
-
-    return data
-  }, [processedData, filterKelas, searchTerm, activeTab])
-
-  const totalPages = Math.ceil(finalFilteredData.length / itemsPerPage)
-  const paginatedData = finalFilteredData.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)
-  const arraySemester = filterSemester === 'ALL' ? [1, 2, 3, 4, 5] : [parseInt(filterSemester)]
-
-  // DYNAMIC COLUMNS LOGIC
-  const activeMapelSNBPPerSmt = useMemo(() => {
-    const result: Record<number, string[]> = { 1: [], 2: [], 3: [], 4: [], 5: [] }
-    if (!finalFilteredData.length) return result
-    ;[1, 2, 3, 4, 5].forEach(smt => {
-      result[smt] = mapelSNBP.filter((mp: string) =>
-        finalFilteredData.some(s => {
-          const val = s.rekap_nilai_akademik?.[`nilai_smt${smt}` as keyof typeof s.rekap_nilai_akademik]?.[mp]
-          return val !== undefined && val !== null && val !== 0 && val !== ''
-        })
-      )
-    })
-    return result
-  }, [finalFilteredData, mapelSNBP])
-
-  const activeMapelSPANPerSmt = useMemo(() => {
-    const result: Record<number, string[]> = { 1: [], 2: [], 3: [], 4: [], 5: [] }
-    if (!finalFilteredData.length) return result
-    ;[1, 2, 3, 4, 5].forEach(smt => {
-      result[smt] = mapelSPAN.filter((mp: string) =>
-        finalFilteredData.some(s => {
-          const val = s.rekap_nilai_akademik?.[`nilai_smt${smt}` as keyof typeof s.rekap_nilai_akademik]?.[mp]
-          return val !== undefined && val !== null && val !== 0 && val !== ''
-        })
-      )
-    })
-    return result
-  }, [finalFilteredData, mapelSPAN])
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files
-    if (!files || files.length === 0) return
-
-    setIsImporting(true)
-    setImportLogs([])
-    setImportProgress({ current: 0, total: files.length, fileName: 'Menyiapkan...' })
-
-    const XLSX = (window as any).XLSX
-    if (!XLSX) {
-      alert('Library pemroses Excel sedang dimuat. Silakan tunggu beberapa saat lagi.')
-      setIsImporting(false)
-      setImportProgress(null)
-      return
-    }
-
-    let allLogs: string[] = []
-    let totalSuccess = 0
-
-    for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
-      const file = files[fileIndex]
-      setImportProgress({ current: fileIndex + 1, total: files.length, fileName: file.name })
-
-      try {
-        const data = await new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = (event) => resolve(event.target?.result)
-          reader.onerror = (err) => reject(err)
-          reader.readAsBinaryString(file)
-        })
-
-        const workbook = XLSX.read(data, { type: 'binary' })
-        const worksheet = workbook.Sheets[workbook.SheetNames[0]]
-        
-        const rawData = XLSX.utils.sheet_to_json(worksheet, { header: 1 }) as any[][]
-        let headerRowIndex = -1
-        let nisnColIndex = -1
-
-        for (let i = 0; i < rawData.length; i++) {
-          if (Array.isArray(rawData[i])) {
-            for (let j = 0; j < rawData[i].length; j++) {
-              const cell = rawData[i][j]
-              if (typeof cell === 'string' && cell.toUpperCase().trim() === 'NISN') {
-                headerRowIndex = i
-                nisnColIndex = j
-                break
-              }
-            }
-            if (headerRowIndex !== -1) break
-          }
-        }
-
-        if (headerRowIndex === -1) {
-           allLogs.push(`[${file.name}] Gagal: Kolom "NISN" tidak terdeteksi.`)
-           continue 
-        }
-
-        let isTwoRowHeader = false
-        if (headerRowIndex + 1 < rawData.length) {
-          const nextRow = rawData[headerRowIndex + 1]
-          const nisnCellBelow = nextRow[nisnColIndex]
-          if (nisnCellBelow === undefined || nisnCellBelow === null || String(nisnCellBelow).trim() === '') {
-            isTwoRowHeader = true
-          }
-        }
-
-        let headers: string[] = []
-        const row1 = rawData[headerRowIndex] || []
-        const row2 = isTwoRowHeader ? (rawData[headerRowIndex + 1] || []) : []
-        const maxCols = Math.max(row1.length, row2.length)
-
-        for (let col = 0; col < maxCols; col++) {
-          let val1 = row1[col] ? String(row1[col]).trim() : ''
-          let val2 = isTwoRowHeader && row2[col] ? String(row2[col]).trim() : ''
-          let finalHeader = val2 || val1 || `KOLOM_${col}`
-          finalHeader = finalHeader.replace(/\r?\n|\r/g, ' ').replace(/\s+/g, ' ').trim()
-          headers.push(finalHeader)
-        }
-
-        const dataStartIndex = isTwoRowHeader ? headerRowIndex + 2 : headerRowIndex + 1
-        let jsonData: any[] = []
-        
-        for (let i = dataStartIndex; i < rawData.length; i++) {
-          const rowData = rawData[i]
-          if (!rowData || rowData.length === 0) continue
-          if (rowData[nisnColIndex] === undefined || rowData[nisnColIndex] === null || String(rowData[nisnColIndex]).trim() === '') continue
-
-          let obj: any = {}
-          for (let col = 0; col < headers.length; col++) {
-            if (rowData[col] !== undefined && rowData[col] !== null && String(rowData[col]).trim() !== '') {
-              obj[headers[col]] = rowData[col]
-            }
-          }
-          jsonData.push(obj)
-        }
-
-        const importResults = []
-        for (let offset = 0; offset < jsonData.length; offset += 500) {
-          importResults.push(await importNilaiDariExcel(jsonData.slice(offset, offset + 500), targetImport))
-        }
-        const firstError = importResults.find(result => result.error)?.error
-        if (firstError) {
-          allLogs.push(`[${file.name}] Error: ${firstError}`)
-        } else {
-          totalSuccess++
-          const chunkLogs = importResults.flatMap(result => result.logs || [])
-          if (chunkLogs.length > 0) {
-            const enrichedLogs = chunkLogs.map(log => {
-              const match = log.match(/NISN:\s*(\d+)/i) || log.match(/NISN\s+(\d+)/i) || log.match(/NISN\s*(\d+)/i)
-              if (match && match[1]) {
-                const targetNisn = match[1]
-                const rowData = jsonData.find(r => {
-                  const k = Object.keys(r).find(key => key.toUpperCase().trim() === 'NISN')
-                  return k && String(r[k]).trim() === targetNisn
-                })
-                if (rowData) {
-                  const nameKey = Object.keys(rowData).find(key => {
-                    const up = key.toUpperCase().trim()
-                    return up === 'NAMA' || up === 'NAMA LENGKAP' || up === 'NAMA_LENGKAP'
-                  })
-                  const studentName = nameKey ? rowData[nameKey] : 'Nama Tidak Diketahui'
-                  if (!log.toUpperCase().includes(studentName.toUpperCase())) {
-                    return `[${file.name}] ${log.replace(targetNisn, `${targetNisn} - A.n: ${studentName}`)}`
-                  }
-                }
-              }
-              return `[${file.name}] ${log}`
-            })
-            allLogs = [...allLogs, ...enrichedLogs]
-          }
-        }
-
-      } catch (err) { 
-        allLogs.push(`[${file.name}] Gagal membaca struktur/format Excel.`) 
-      }
-    } 
-
-    setIsImporting(false)
-    setImportProgress(null)
-    e.target.value = ''
-
-    if (totalSuccess > 0) {
-      alert(`Berhasil memproses ${totalSuccess} file Excel dari RDM.`)
-    } else {
-      alert(`Semua file gagal diproses. Silakan cek laporan tidak terekam.`)
-    }
-    
-    if (allLogs.length > 0) setImportLogs(allLogs)
+  const openPengaturan = (tab: PengaturanSubTab) => {
+    setPengaturanTab(tab)
+    setPengaturanSession((k) => k + 1)
+    setPengaturanOpen(true)
   }
 
-  const exportToExcel = (tipe: 'SNBP' | 'SPAN' | 'IJAZAH' | 'DETAIL' | 'DETAIL_SPAN') => {
-    const XLSX = (window as any).XLSX
-    if (!XLSX) { alert('Library pembuat Excel sedang dimuat. Silakan tunggu.'); return }
+  const openImport = () => {
+    setImportSession((k) => k + 1)
+    setImportOpen(true)
+  }
 
-    let exportSource = [...processedData]
-    if (filterKelas !== 'ALL' && filterKelas !== 'NONE') {
-      exportSource = exportSource.filter(s => s.kelas_id === filterKelas)
+  const computed = useMemo(
+    () => computeAnalitikSiswa(dataSiswa, pengaturan),
+    [dataSiswa, pengaturan]
+  )
+
+  const kelasOptions = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>()
+    for (const s of computed.students) {
+      if (!s.kelas_id) continue
+      const existing = map.get(s.kelas_id)
+      if (existing) {
+        existing.count += 1
+      } else {
+        map.set(s.kelas_id, { label: s.namaKelas, count: 1 })
+      }
     }
-    
-    if (tipe === 'SNBP') {
-      exportSource.sort((a, b) => a.rankSnbp - b.rankSnbp)
-      const dataExport = exportSource.map(s => ({
-        "Ranking Global": s.rankSnbp,
-        "NISN": s.nisn,
-        "Nama Lengkap": s.nama_lengkap,
-        "Kelas": s.namaKelas,
-        "Jumlah Nilai": s.jumlahSnbp,
-        "Rata-rata SNBP": s.rataSnbp,
-        "Status SNBP": eligibleSnbpIds.has(s.id) ? "ELIGIBLE (Top 40%)" : "Reguler"
-      }))
-      const ws = XLSX.utils.json_to_sheet(dataExport)
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `Laporan_${tipe}`)
-      XLSX.writeFile(wb, `MANSATAS_Laporan_${tipe}.xlsx`)
+    return Array.from(map.entries())
+      .map(([id, info]) => ({ id, ...info }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true, sensitivity: 'base' }))
+  }, [computed.students])
 
-    } else if (tipe === 'SPAN') {
-      exportSource.sort((a, b) => a.rankSpan - b.rankSpan)
-      const dataExport = exportSource.map(s => ({
-        "Ranking Global SPAN": s.rankSpan,
-        "NISN": s.nisn,
-        "Nama Lengkap": s.nama_lengkap,
-        "Kelas": s.namaKelas,
-        "Jumlah Nilai SPAN": s.jumlahSpan,
-        "Rata-rata SPAN": s.rataSpan
-      }))
-      const ws = XLSX.utils.json_to_sheet(dataExport)
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `Laporan_${tipe}`)
-      XLSX.writeFile(wb, `MANSATAS_Laporan_${tipe}.xlsx`)
+  // Cakupan kelas (tanpa dipersempit oleh searchTerm) untuk menentukan kolom aktif Rincian Mapel
+  const classScopedData = useMemo(
+    () =>
+      filterAndSortAnalitik(computed.students, {
+        kelasId: filterKelas,
+        searchTerm: '',
+        activeTab,
+        statusFilter: 'ALL',
+      }),
+    [computed.students, filterKelas, activeTab]
+  )
 
-    } else if (tipe === 'IJAZAH') {
-      exportSource.sort((a, b) => a.rankIjazah - b.rankIjazah)
-      const dataExport = exportSource.map(s => ({
-        "Ranking Global Ijazah": s.rankIjazah,
-        "NISN": s.nisn,
-        "Nama Lengkap": s.nama_lengkap,
-        "Kelas": s.namaKelas,
-        "Rata-rata Rapot (5 SMT)": s.rataSnbp,
-        "Nilai UM": s.rataUM,
-        "Nilai Akhir Ijazah": s.nilaiAkhir
-      }))
-      const ws = XLSX.utils.json_to_sheet(dataExport)
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `Laporan_${tipe}`)
-      XLSX.writeFile(wb, `MANSATAS_Laporan_${tipe}.xlsx`)
+  const finalFilteredData = useMemo(
+    () =>
+      filterAndSortAnalitik(computed.students, {
+        kelasId: filterKelas,
+        searchTerm,
+        activeTab,
+        statusFilter,
+      }),
+    [computed.students, filterKelas, searchTerm, activeTab, statusFilter]
+  )
 
-    } else if (tipe === 'DETAIL' || tipe === 'DETAIL_SPAN') {
-      const isSnbp = tipe === 'DETAIL'
-      exportSource.sort((a, b) => isSnbp ? (a.rankSnbp - b.rankSnbp) : (a.rankSpan - b.rankSpan))
-      const activeMapelObj = isSnbp ? activeMapelSNBPPerSmt : activeMapelSPANPerSmt
+  const totalPages =
+    pageSize === 'semua'
+      ? 1
+      : Math.max(1, Math.ceil(finalFilteredData.length / pageSize))
+  const safePage = Math.min(page, totalPages)
 
-      const wsData: any[][] = []
-      const merges: any[] = []
+  const paginatedData = useMemo(() => {
+    if (pageSize === 'semua') return finalFilteredData
+    const start = (safePage - 1) * pageSize
+    return finalFilteredData.slice(start, start + pageSize)
+  }, [finalFilteredData, pageSize, safePage])
 
-      const baseHeaders = ["Rank", "NISN", "Nama Lengkap", "Kelas", isSnbp ? "Status Kelayakan" : "Status", "Jumlah Nilai", "Rata-rata"]
-      const row1 = [...baseHeaders]
+  const arraySemester = useMemo(
+    () => (filterSemester === 'ALL' ? ([1, 2, 3, 4, 5] as const) : ([Number(filterSemester)] as const)),
+    [filterSemester]
+  )
+
+  const activeMapelSNBPPerSmt = useMemo(
+    () => getActiveMapelPerSmt(classScopedData, pengaturan.mapel_snbp),
+    [classScopedData, pengaturan.mapel_snbp]
+  )
+
+  const activeMapelSPANPerSmt = useMemo(
+    () => getActiveMapelPerSmt(classScopedData, pengaturan.mapel_span),
+    [classScopedData, pengaturan.mapel_span]
+  )
+
+  const handleTabChange = (next: string) => {
+    const tab = next as AnalitikTab
+    setActiveTab(tab)
+    if (tab === 'ijazah') {
+      setViewMode('ranking')
+    }
+    setPage(1)
+  }
+
+  const handleKelasChange = (value: string) => {
+    setFilterKelas(value)
+    setPage(1)
+  }
+
+  const handleStatusChange = (value: string) => {
+    setStatusFilter(value as AnalitikStatusFilter)
+    setPage(1)
+  }
+
+  const handleSearchChange = (value: string) => {
+    setSearchTerm(value)
+    setPage(1)
+  }
+
+  const handleResetFilters = () => {
+    setFilterKelas('ALL')
+    setStatusFilter('ALL')
+    setFilterSemester('ALL')
+    setSearchTerm('')
+    setPage(1)
+  }
+
+  const hasActiveFilters =
+    filterKelas !== 'ALL' ||
+    (activeTab === 'snbp' && statusFilter !== 'ALL') ||
+    (viewMode === 'rincian' && activeTab !== 'ijazah' && filterSemester !== 'ALL') ||
+    searchTerm.trim() !== ''
+
+  const showUnconfiguredNotice =
+    (activeTab === 'span' && pengaturan.mapel_span.length === 0) ||
+    ((activeTab === 'snbp' || activeTab === 'ijazah') && pengaturan.mapel_snbp.length === 0)
+
+  const handleExportExcel = async () => {
+    setExportError(null)
+    setIsExporting(true)
+
+    try {
+      const XLSX = await import('xlsx')
+      const exportSource = filterAndSortAnalitik(computed.students, {
+        kelasId: filterKelas,
+        searchTerm: '',
+        activeTab,
+        statusFilter,
+      })
+
+      if (activeTab === 'snbp' && viewMode === 'ranking') {
+        const rows = exportSource.map((s) => ({
+          'Ranking Global': s.rankSnbp,
+          NISN: s.nisn || '-',
+          'Nama Lengkap': s.nama_lengkap,
+          Kelas: s.namaKelas,
+          'Jumlah Nilai': s.jumlahSnbp,
+          'Rata-rata SNBP': s.rataSnbp,
+          'Status SNBP': s.isEligibleSnbp ? 'ELIGIBLE (Top 40%)' : 'Reguler',
+        }))
+        const ws = XLSX.utils.json_to_sheet(rows)
+        ws['!cols'] = [
+          { wch: 14 },
+          { wch: 15 },
+          { wch: 30 },
+          { wch: 14 },
+          { wch: 14 },
+          { wch: 16 },
+          { wch: 20 },
+        ]
+        const wb = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(wb, ws, 'Laporan_SNBP')
+        XLSX.writeFile(wb, 'MANSATAS_Laporan_SNBP.xlsx')
+        return
+      }
+
+      if (activeTab === 'span' && viewMode === 'ranking') {
+        const rows = exportSource.map((s) => ({
+          'Ranking Global SPAN': s.rankSpan,
+          NISN: s.nisn || '-',
+          'Nama Lengkap': s.nama_lengkap,
+          Kelas: s.namaKelas,
+          'Jumlah Nilai SPAN': s.jumlahSpan,
+          'Rata-rata SPAN': s.rataSpan,
+        }))
+        const ws = XLSX.utils.json_to_sheet(rows)
+        ws['!cols'] = [
+          { wch: 18 },
+          { wch: 15 },
+          { wch: 30 },
+          { wch: 14 },
+          { wch: 18 },
+          { wch: 16 },
+        ]
+        const wb = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(wb, ws, 'Laporan_SPAN')
+        XLSX.writeFile(wb, 'MANSATAS_Laporan_SPAN.xlsx')
+        return
+      }
+
+      if (activeTab === 'ijazah') {
+        const rows = exportSource.map((s) => ({
+          'Ranking Global Ijazah': s.rankIjazah,
+          NISN: s.nisn || '-',
+          'Nama Lengkap': s.nama_lengkap,
+          Kelas: s.namaKelas,
+          [`Rata-rata Rapor (${pengaturan.bobot_rapor}%)`]: s.rataSnbp,
+          [`Nilai UM (${pengaturan.bobot_um}%)`]: s.rataUM,
+          'Nilai Akhir Ijazah': s.nilaiAkhir,
+        }))
+        const ws = XLSX.utils.json_to_sheet(rows)
+        ws['!cols'] = [
+          { wch: 20 },
+          { wch: 15 },
+          { wch: 30 },
+          { wch: 14 },
+          { wch: 22 },
+          { wch: 18 },
+          { wch: 18 },
+        ]
+        const wb = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(wb, ws, 'Laporan_IJAZAH')
+        XLSX.writeFile(wb, 'MANSATAS_Laporan_IJAZAH.xlsx')
+        return
+      }
+
+      // Mode Rincian Mapel (PDSS / SPAN) — hitung mapel aktif dari exportSource (bukan search-filtered!)
+      const isSnbp = activeTab === 'snbp'
+      const activeMapelObj = getActiveMapelPerSmt(
+        exportSource,
+        isSnbp ? pengaturan.mapel_snbp : pengaturan.mapel_span
+      )
+
+      const wsData: (string | number)[][] = []
+      const merges: Array<{ s: { r: number; c: number }; e: { r: number; c: number } }> = []
+      const baseHeaders = [
+        'Rank',
+        'NISN',
+        'Nama Lengkap',
+        'Kelas',
+        isSnbp ? 'Status Kelayakan' : 'Jalur',
+        'Jumlah Nilai',
+        'Rata-rata',
+      ]
+
+      const row1: (string | number)[] = [...baseHeaders]
       let currentCol = baseHeaders.length
 
-      ;[1, 2, 3, 4, 5].forEach(smt => {
+      for (const smt of [1, 2, 3, 4, 5] as const) {
         row1.push(`Semester ${smt}`)
         const mapels = activeMapelObj[smt]
         const colSpan = Math.max(1, mapels.length)
-
-        for (let i = 1; i < colSpan; i++) row1.push("")
+        for (let i = 1; i < colSpan; i++) row1.push('')
         merges.push({ s: { r: 0, c: currentCol }, e: { r: 0, c: currentCol + colSpan - 1 } })
         currentCol += colSpan
-      })
+      }
       wsData.push(row1)
 
-      const row2 = Array(baseHeaders.length).fill("")
+      const row2: (string | number)[] = Array(baseHeaders.length).fill('')
       for (let i = 0; i < baseHeaders.length; i++) {
         merges.push({ s: { r: 0, c: i }, e: { r: 1, c: i } })
       }
-
-      ;[1, 2, 3, 4, 5].forEach(smt => {
+      for (const smt of [1, 2, 3, 4, 5] as const) {
         const mapels = activeMapelObj[smt]
-        if (mapels.length === 0) row2.push("-")
-        else mapels.forEach((mp: string) => row2.push(mp)) 
-      })
+        if (mapels.length === 0) {
+          row2.push('-')
+        } else {
+          for (const mp of mapels) row2.push(mp)
+        }
+      }
       wsData.push(row2)
 
-      exportSource.forEach(s => {
-        const statusStr = isSnbp ? (eligibleSnbpIds.has(s.id) ? "ELIGIBLE" : "Reguler") : "-"
-        const rowData = [
-          isSnbp ? s.rankSnbp : s.rankSpan, 
-          s.nisn, 
-          s.nama_lengkap, 
-          s.namaKelas, 
-          statusStr, 
-          isSnbp ? s.jumlahSnbp : s.jumlahSpan, 
-          isSnbp ? s.rataSnbp : s.rataSpan
+      for (const s of exportSource) {
+        const statusStr = isSnbp ? (s.isEligibleSnbp ? 'ELIGIBLE' : 'Reguler') : 'SPAN-PTKIN'
+        const rowData: (string | number)[] = [
+          isSnbp ? s.rankSnbp : s.rankSpan,
+          s.nisn || '-',
+          s.nama_lengkap,
+          s.namaKelas,
+          statusStr,
+          isSnbp ? s.jumlahSnbp : s.jumlahSpan,
+          isSnbp ? s.rataSnbp : s.rataSpan,
         ]
-        
-        ;[1, 2, 3, 4, 5].forEach(smt => {
+
+        for (const smt of [1, 2, 3, 4, 5] as const) {
           const mapels = activeMapelObj[smt]
           if (mapels.length === 0) {
-             rowData.push("-")
+            rowData.push('')
           } else {
-             mapels.forEach((mp: string) => {
-               rowData.push(s.rekap_nilai_akademik?.[`nilai_smt${smt}` as keyof typeof s.rekap_nilai_akademik]?.[mp] || 0)
-             })
+            const key = `nilai_smt${smt}` as keyof AnalitikNilaiRekap
+            for (const mp of mapels) {
+              const rawVal = s.rekap_nilai_akademik?.[key]?.[mp]
+              rowData.push(
+                typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? rawVal : ''
+              )
+            }
           }
-        })
+        }
         wsData.push(rowData)
-      })
+      }
 
       const ws = XLSX.utils.aoa_to_sheet(wsData)
       ws['!merges'] = merges
-      
+      ws['!cols'] = [
+        { wch: 7 },
+        { wch: 15 },
+        { wch: 28 },
+        { wch: 14 },
+        { wch: 15 },
+        { wch: 13 },
+        { wch: 12 },
+      ]
+
+      const tipeSuffix = isSnbp ? 'DETAIL' : 'DETAIL_SPAN'
       const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, `Format_${tipe}`)
-      XLSX.writeFile(wb, `MANSATAS_PDSS_${tipe}.xlsx`)
+      XLSX.utils.book_append_sheet(wb, ws, `Format_${tipeSuffix}`)
+      XLSX.writeFile(wb, `MANSATAS_PDSS_${tipeSuffix}.xlsx`)
+    } catch {
+      setExportError('Gagal membuat file Excel. Silakan coba lagi.')
+    } finally {
+      setIsExporting(false)
     }
   }
 
-  const PaginationFooter = () => (
-    <div className="flex flex-col sm:flex-row items-center justify-between p-4 border-t gap-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span>Tampilkan</span>
-        <Select value={itemsPerPage.toString()} onValueChange={(v) => setItemsPerPage(Number(v))}>
-          <SelectTrigger className="h-8 w-[70px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="10">10</SelectItem>
-            <SelectItem value="20">20</SelectItem>
-            <SelectItem value="50">50</SelectItem>
-            <SelectItem value="100">100</SelectItem>
-          </SelectContent>
-        </Select>
-        <span>dari <strong>{finalFilteredData.length}</strong> entri</span>
-      </div>
-      
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}>
-          Sebelumnya
-        </Button>
-        <div className="text-sm font-medium px-2">
-          {currentPage} / {totalPages || 1}
-        </div>
-        <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages || totalPages === 0}>
-          Selanjutnya
-        </Button>
-      </div>
-    </div>
-  )
+  const avgCardConfig = useMemo(() => {
+    if (activeTab === 'span') {
+      return {
+        label: 'Rata-rata SPAN-PTKIN',
+        value: formatScore(computed.avgAngkatanSpan),
+        subtext:
+          computed.siswaDenganNilaiSpan > 0
+            ? `${computed.siswaDenganNilaiSpan} siswa ada nilai SPAN`
+            : 'Belum ada data nilai SPAN',
+      }
+    }
+    if (activeTab === 'ijazah') {
+      return {
+        label: 'Rata-rata Nilai Ijazah',
+        value: formatScore(computed.avgAngkatanIjazah),
+        subtext: `Rapor ${pengaturan.bobot_rapor}% · UM ${pengaturan.bobot_um}%`,
+      }
+    }
+    return {
+      label: 'Rata-rata SNBP',
+      value: formatScore(computed.avgAngkatanSnbp),
+      subtext:
+        computed.siswaDenganNilaiSnbp > 0
+          ? `${computed.siswaDenganNilaiSnbp} siswa ada nilai SNBP`
+          : 'Belum ada data nilai SNBP',
+    }
+  }, [
+    activeTab,
+    computed.avgAngkatanSpan,
+    computed.siswaDenganNilaiSpan,
+    computed.avgAngkatanIjazah,
+    computed.avgAngkatanSnbp,
+    computed.siswaDenganNilaiSnbp,
+    pengaturan.bobot_rapor,
+    pengaturan.bobot_um,
+  ])
+
+  const siswaDenganNilaiCount =
+    activeTab === 'span' ? computed.siswaDenganNilaiSpan : computed.siswaDenganNilaiSnbp
+
+  const exportButtonLabel =
+    activeTab === 'snbp'
+      ? viewMode === 'rincian'
+        ? 'Export PDSS'
+        : 'Export SNBP'
+      : activeTab === 'span'
+        ? viewMode === 'rincian'
+          ? 'Export SPAN Detail'
+          : 'Export SPAN'
+        : 'Export Ijazah'
+
+  const activeMapelPerSmt =
+    activeTab === 'span' ? activeMapelSPANPerSmt : activeMapelSNBPPerSmt
 
   return (
     <div className="space-y-4">
-      <Script src="/vendor/xlsx-0.20.3.full.min.js" strategy="lazyOnload" />
+      <PageHeader
+        title="Analitik Kelulusan & SNBP"
+        description="Pemeringkatan kelas 12, kuota SNBP 40%, SPAN-PTKIN, dan simulasi nilai ijazah."
+        icon={LineChart}
+        iconColor="text-emerald-600"
+      >
+        {canManage && (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={openImport}
+              className="h-9 gap-1.5 text-xs"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Import Nilai
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                openPengaturan(
+                  activeTab === 'span' ? 'span' : activeTab === 'ijazah' ? 'bobot' : 'snbp'
+                )
+              }
+              className="h-9 gap-1.5 text-xs"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Pengaturan
+            </Button>
+          </>
+        )}
+      </PageHeader>
 
-      {/* TOOLBAR FILTER & SEARCH */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 bg-background p-4 rounded-lg border shadow-sm">
-        
-        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-          {/* Filter Kelas */}
-          <div className="space-y-1.5 w-full sm:w-40">
-            <Label className="text-xs text-muted-foreground">Pilih Kelas</Label>
-            <Select value={filterKelas} onValueChange={setFilterKelas}>
-              <SelectTrigger className={`h-9 w-full ${filterKelas === 'NONE' ? 'ring-1 ring-destructive border-transparent' : ''}`}>
-                <SelectValue placeholder="Pilih Kelas" />
+      {/* 4 KPI Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard
+          label="Siswa Kelas 12"
+          value={formatInteger(computed.students.length)}
+          subtext={`${formatInteger(siswaDenganNilaiCount)} sudah memiliki nilai`}
+          icon={<Users className="h-4 w-4 text-slate-400" />}
+        />
+        <KpiCard
+          label="Kuota SNBP 40%"
+          value={`${formatInteger(computed.kuota40Persen)} siswa`}
+          subtext={
+            computed.cutoffSnbp !== null
+              ? `Batas eligible ≥ ${formatScore(computed.cutoffSnbp)}`
+              : 'Menunggu nilai rapor SNBP'
+          }
+          icon={<Award className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}
+          accent="emerald"
+        />
+        <KpiCard
+          label={avgCardConfig.label}
+          value={avgCardConfig.value}
+          subtext={avgCardConfig.subtext}
+          icon={<BarChart3 className="h-4 w-4 text-sky-600 dark:text-sky-400" />}
+        />
+        <div
+          onClick={
+            canManage
+              ? () =>
+                  openPengaturan(
+                    activeTab === 'span' ? 'span' : activeTab === 'ijazah' ? 'bobot' : 'snbp'
+                  )
+              : undefined
+          }
+          role={canManage ? 'button' : undefined}
+          tabIndex={canManage ? 0 : undefined}
+          onKeyDown={
+            canManage
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    openPengaturan(
+                      activeTab === 'span' ? 'span' : activeTab === 'ijazah' ? 'bobot' : 'snbp'
+                    )
+                  }
+                }
+              : undefined
+          }
+          className={`rounded-xl border border-surface bg-surface p-3.5 shadow-sm transition-colors ${
+            canManage ? 'cursor-pointer hover:border-emerald-300 dark:hover:border-emerald-800' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Konfigurasi Aktif
+            </span>
+            <SlidersHorizontal className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="mt-1.5 text-lg font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-50">
+            {pengaturan.mapel_snbp.length} SNBP · {pengaturan.mapel_span.length} SPAN
+          </div>
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            Rapor {pengaturan.bobot_rapor}% · UM {pengaturan.bobot_um}%
+          </div>
+        </div>
+      </div>
+
+      {/* Contextual Notice when mapel is not configured */}
+      {showUnconfiguredNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              {activeTab === 'span'
+                ? 'Mata pelajaran acuan SPAN-PTKIN belum dipilih.'
+                : 'Mata pelajaran acuan SNBP / PDSS belum dipilih.'}
+            </span>
+          </div>
+          {canManage && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => openPengaturan(activeTab === 'span' ? 'span' : 'snbp')}
+              className="h-7 border-amber-300 bg-white px-2.5 text-xs text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950"
+            >
+              Atur Mapel Sekarang
+            </Button>
+          )}
+        </div>
+      )}
+
+      {exportError && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            {exportError}
+          </span>
+          <button
+            type="button"
+            aria-label="Tutup pesan"
+            onClick={() => setExportError(null)}
+            className="rounded p-0.5 hover:bg-rose-100 dark:hover:bg-rose-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <Tabs
+        value={activeTab}
+        onValueChange={handleTabChange}
+        className="overflow-hidden rounded-xl border border-surface bg-surface shadow-sm"
+      >
+        {/* Tab Bar + View Mode + Export */}
+        <div className="flex flex-col gap-2 border-b border-surface px-3 pt-2 pb-2 sm:flex-row sm:items-center sm:justify-between sm:pb-0">
+          <div className="overflow-x-auto no-scrollbar">
+            <TabsList className="h-auto bg-transparent p-0 gap-1">
+              {(
+                [
+                  { id: 'snbp', label: 'SNBP 40%' },
+                  { id: 'span', label: 'SPAN-PTKIN' },
+                  { id: 'ijazah', label: 'Simulasi Ijazah' },
+                ] as const
+              ).map((tab) => (
+                <TabsTrigger
+                  key={tab.id}
+                  value={tab.id}
+                  className="relative rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-500 shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-emerald-600 data-[state=active]:bg-transparent data-[state=active]:text-emerald-700 data-[state=active]:shadow-none dark:text-slate-400 dark:hover:text-slate-200 dark:data-[state=active]:border-emerald-400 dark:data-[state=active]:text-emerald-400"
+                >
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 sm:pb-2">
+            {activeTab !== 'ijazah' && (
+              <div
+                role="group"
+                aria-label="Mode tampilan tabel"
+                className="inline-flex rounded-lg border border-surface bg-surface-2 p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('ranking')
+                    setPage(1)
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    viewMode === 'ranking'
+                      ? 'bg-surface text-slate-900 shadow-sm dark:text-slate-50'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <ListOrdered className="h-3.5 w-3.5" />
+                  Ranking
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('rincian')
+                    setPage(1)
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    viewMode === 'rincian'
+                      ? 'bg-surface text-slate-900 shadow-sm dark:text-slate-50'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <TableProperties className="h-3.5 w-3.5" />
+                  Rincian Mapel
+                </button>
+              </div>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isExporting || computed.students.length === 0}
+              onClick={handleExportExcel}
+              className="h-8 gap-1.5 text-xs ml-auto sm:ml-0"
+            >
+              {isExporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {exportButtonLabel}
+            </Button>
+          </div>
+        </div>
+
+        {/* Unified Filter Bar */}
+        <div
+          data-dashboard-guide-target="filters"
+          className="flex flex-wrap items-center gap-2.5 border-b border-surface-2 bg-surface-2/50 px-4 py-3"
+        >
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+            <Input
+              placeholder="Cari nama atau NISN..."
+              value={searchTerm}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              className="h-9 bg-surface pl-8 text-xs sm:text-sm"
+            />
+          </div>
+
+          <div className="w-full sm:w-48">
+            <Select value={filterKelas} onValueChange={handleKelasChange}>
+              <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
+                <SelectValue placeholder="Semua Kelas 12" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="NONE" disabled>-- Pilih Kelas --</SelectItem>
-                <SelectItem value="ALL" className="font-semibold text-primary">Tampilkan Semua</SelectItem>
-                {kelasUnik.map(([id, label]) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
+                <SelectItem value="ALL">
+                  Semua Kelas 12 ({computed.students.length})
+                </SelectItem>
+                {kelasOptions.map((k) => (
+                  <SelectItem key={k.id} value={k.id}>
+                    {k.label} ({k.count})
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
 
-          {/* Filter Semester */}
-          {(activeTab === 'detail' || activeTab === 'detail_span') && (
-            <div className="space-y-1.5 w-full sm:w-36">
-              <Label className="text-xs text-muted-foreground">Pilih Semester</Label>
-              <Select value={filterSemester} onValueChange={setFilterSemester}>
-                <SelectTrigger className="h-9 w-full">
+          {activeTab === 'snbp' && (
+            <div className="w-full sm:w-44">
+              <Select value={statusFilter} onValueChange={handleStatusChange}>
+                <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
+                  <SelectValue placeholder="Semua Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Semua Status</SelectItem>
+                  <SelectItem value="ELIGIBLE">Eligible (Top 40%)</SelectItem>
+                  <SelectItem value="REGULER">Reguler</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {activeTab !== 'ijazah' && viewMode === 'rincian' && (
+            <div className="w-full sm:w-40">
+              <Select
+                value={filterSemester}
+                onValueChange={(v) => {
+                  setFilterSemester(v)
+                  setPage(1)
+                }}
+              >
+                <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
                   <SelectValue placeholder="Semua Semester" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">Semua Smt</SelectItem>
+                  <SelectItem value="ALL">Semua Semester</SelectItem>
                   <SelectItem value="1">Semester 1</SelectItem>
                   <SelectItem value="2">Semester 2</SelectItem>
                   <SelectItem value="3">Semester 3</SelectItem>
@@ -549,420 +763,528 @@ export function AnalitikClient({ dataSiswa, pengaturan }: { dataSiswa: SiswaData
             </div>
           )}
 
-          {/* Search */}
-          <div className="space-y-1.5 w-full sm:w-56">
-            <Label className="text-xs text-muted-foreground">Cari Data</Label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Nama / NISN..." className="pl-8 h-9" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} disabled={filterKelas === 'NONE'} />
-            </div>
-          </div>
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleResetFilters}
+              className="h-9 gap-1.5 px-2.5 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
+            </Button>
+          )}
         </div>
 
-        {/* Action Button */}
-        <div className="w-full md:w-auto mt-2 md:mt-0">
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button size="sm" className="w-full md:w-auto gap-2">
-                <FileSpreadsheet className="h-4 w-4"/> Import Excel (Batch)
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>Import Nilai Siswa</DialogTitle>
-                <DialogDescription>
-                  Unggah banyak file Excel RDM sekaligus. Sistem otomatis mendeteksi kolom mapel.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <Label>Target Semester</Label>
-                  <Select value={targetImport} onValueChange={setTargetImport}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="nilai_smt1">Semester 1</SelectItem>
-                      <SelectItem value="nilai_smt2">Semester 2</SelectItem>
-                      <SelectItem value="nilai_smt3">Semester 3</SelectItem>
-                      <SelectItem value="nilai_smt4">Semester 4</SelectItem>
-                      <SelectItem value="nilai_smt5">Semester 5</SelectItem>
-                      <SelectItem value="nilai_um">Ujian Madrasah (UM)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                
-                <div className="space-y-2">
-                  <Label>File Excel (.xlsx)</Label>
-                  <Input 
-                    type="file" 
-                    accept=".xlsx, .xls, .csv" 
-                    multiple 
-                    onChange={handleFileUpload} 
-                    disabled={isImporting} 
-                    className="cursor-pointer file:cursor-pointer" 
-                  />
-                </div>
-                
-                {isImporting && importProgress && (
-                  <div className="p-3 rounded-md border bg-muted/50 space-y-2">
-                    <div className="flex justify-between items-center text-sm font-medium">
-                      <span className="flex items-center gap-2">
-                        <Loader2 className="animate-spin h-4 w-4" /> Memproses...
-                      </span>
-                      <span>{importProgress.current} / {importProgress.total}</span>
-                    </div>
-                    <div className="w-full bg-secondary rounded-full h-1.5 overflow-hidden">
-                      <div className="bg-primary h-1.5 transition-all duration-300" style={{ width: `${(importProgress.current / importProgress.total) * 100}%` }}></div>
-                    </div>
-                    <p className="text-xs text-muted-foreground truncate">{importProgress.fileName}</p>
-                  </div>
-                )}
-
-                {importLogs.length > 0 && (
-                  <div className="rounded-md border border-destructive/20 overflow-hidden">
-                    <div className="bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive flex items-center gap-2">
-                      <AlertCircle className="h-4 w-4"/> Laporan Kesalahan:
-                    </div>
-                    <ScrollArea className="h-32 bg-muted/30 p-3 text-xs text-muted-foreground font-mono">
-                      {importLogs.map((log, i) => (
-                        <div key={i} className="mb-1.5 flex items-start gap-1.5">
-                          <span className="text-destructive">•</span>
-                          <span>{log}</span>
-                        </div>
-                      ))}
-                    </ScrollArea>
-                  </div>
-                )}
-              </div>
-            </DialogContent>
-          </Dialog>
-        </div>
-      </div>
-
-      {/* TABS UTAMA */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full bg-background rounded-lg border shadow-sm">
-        <div className="border-b px-2 pt-2">
-          <ScrollArea className="w-full whitespace-nowrap">
-            <TabsList className="bg-transparent h-10 p-0">
-              <TabsTrigger value="detail" className="data-[state=active]:bg-background data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-4 py-2 font-medium">
-                Detail PDSS
-              </TabsTrigger>
-              <TabsTrigger value="detail_span" className="data-[state=active]:bg-background data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-4 py-2 font-medium">
-                Detail SPAN
-              </TabsTrigger>
-              <TabsTrigger value="snbp" className="data-[state=active]:bg-background data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-4 py-2 font-medium">
-                Kuota SNBP 40%
-              </TabsTrigger>
-              <TabsTrigger value="span" className="data-[state=active]:bg-background data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-4 py-2 font-medium">
-                Ranking SPAN
-              </TabsTrigger>
-              <TabsTrigger value="ijazah" className="data-[state=active]:bg-background data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-4 py-2 font-medium">
-                Simulasi Ijazah
-              </TabsTrigger>
-            </TabsList>
-            <ScrollBar orientation="horizontal" className="invisible" />
-          </ScrollArea>
-        </div>
-
-        <div className="relative">
-          {filterKelas === 'NONE' ? (
-            <div className="h-[400px] flex flex-col items-center justify-center text-muted-foreground">
-              <Filter className="h-10 w-10 mb-3 opacity-20" />
-              <p className="font-medium text-sm">Pilih Kelas Terlebih Dahulu</p>
-              <p className="text-xs mt-1 max-w-xs text-center">Gunakan filter di atas untuk menampilkan data nilai guna menjaga performa perangkat Anda.</p>
+        {/* Table Content */}
+        <div data-dashboard-guide-target="results">
+          {computed.students.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-muted-foreground">
+              <GraduationCap className="mb-2.5 h-8 w-8 opacity-30" />
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                Belum ada siswa kelas 12 aktif.
+              </p>
+              <p className="mt-1 text-xs">
+                Data siswa tingkat 12 akan otomatis muncul di halaman ini.
+              </p>
             </div>
           ) : finalFilteredData.length === 0 ? (
-             <div className="h-[400px] flex flex-col items-center justify-center text-muted-foreground">
-              <Search className="h-10 w-10 mb-3 opacity-20" />
-              <p className="text-sm font-medium">Tidak ada data siswa ditemukan.</p>
+            <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-muted-foreground">
+              <Search className="mb-2.5 h-8 w-8 opacity-30" />
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                Tidak ada siswa yang sesuai dengan filter.
+              </p>
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResetFilters}
+                  className="mt-3 h-8 text-xs"
+                >
+                  Reset Filter
+                </Button>
+              )}
             </div>
           ) : (
             <>
-              {/* TAB: DETAIL SNBP (PDSS) */}
-              <TabsContent value="detail" className="m-0 focus-visible:outline-none">
-                <div className="p-3 border-b flex justify-between items-center bg-muted/30">
-                  <p className="text-xs text-muted-foreground hidden sm:block">Format mentah PDSS per Semester.</p>
-                  <Button size="sm" variant="outline" onClick={() => exportToExcel('DETAIL')} className="gap-2 ml-auto h-8 text-xs">
-                    <Download className="h-3 w-3"/> Export PDSS
-                  </Button>
-                </div>
-                
-                <div className="overflow-auto custom-scrollbar relative max-h-[500px]">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead className="sticky top-0 z-40 bg-muted/80 backdrop-blur-sm shadow-[0_1px_0_0_hsl(var(--border))]">
-                      <tr>
-                        <th rowSpan={2} className="sticky left-0 z-50 bg-muted/90 p-3 font-semibold min-w-[200px] shadow-[1px_0_0_0_hsl(var(--border))]">Rank / Siswa</th>
-                        <th rowSpan={2} className="text-center p-2 font-semibold border-l">Jumlah</th>
-                        <th rowSpan={2} className="text-center p-2 font-semibold border-x">Rata-rata</th>
-                        
-                        {arraySemester.map(smt => {
-                          const activeMapels = activeMapelSNBPPerSmt[smt]
-                          const colSpan = Math.max(1, activeMapels.length)
-                          return (
-                            <th key={`h-snbp-smt-${smt}`} colSpan={colSpan} className="text-center border-r p-2 font-semibold text-xs uppercase tracking-wider">
-                              SMT {smt}
-                            </th>
-                          )
-                        })}
-                      </tr>
-                      <tr className="text-xs border-t">
-                        {arraySemester.map(smt => {
-                          const activeMapels = activeMapelSNBPPerSmt[smt]
-                          if (activeMapels.length === 0) {
-                            return <th key={`sub-snbp-${smt}-empty`} className="text-center p-2 border-r font-normal text-muted-foreground">-</th>
-                          }
-                          return activeMapels.map((mp: string) => (
-                            <th key={`sub-snbp-${smt}-${mp}`} className="text-center p-2 border-r font-medium min-w-[60px]">
-                              <span title={mp} className="cursor-help border-b border-dashed border-muted-foreground/50">{getShortMapel(mp)}</span>
-                            </th>
-                          ))
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody className="[&_tr:last-child]:border-0">
-                      {paginatedData.map((s) => (
-                        <tr key={`raw-${s.id}`} className="border-b transition-colors hover:bg-muted/50">
-                          <td className="sticky left-0 z-30 bg-background group-hover:bg-muted/50 p-3 shadow-[1px_0_0_0_hsl(var(--border))]">
-                            <div className="flex items-center gap-3">
-                              <span className="font-semibold text-muted-foreground text-xs w-4">{s.rankSnbp}.</span>
-                              <div>
-                                <div className="font-medium">{s.nama_lengkap}</div>
-                                <div className="text-[11px] text-muted-foreground">{s.nisn} • {s.namaKelas}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="text-center p-2 border-l font-mono text-xs">{s.jumlahSnbp}</td>
-                          <td className="text-center p-2 border-x font-mono font-medium text-xs bg-muted/20">{s.rataSnbp}</td>
-                          
-                          {arraySemester.map(smt => {
-                            const activeMapels = activeMapelSNBPPerSmt[smt]
-                            if (activeMapels.length === 0) {
-                              return <td key={`val-${s.id}-${smt}-empty`} className="text-center text-muted-foreground/50 p-2 border-r">-</td>
-                            }
-                            return activeMapels.map((mp: string) => {
-                              const key = `nilai_smt${smt}` as keyof typeof s.rekap_nilai_akademik
-                              const val = s.rekap_nilai_akademik?.[key]?.[mp]
-                              return (
-                                <td key={`val-${s.id}-${smt}-${mp}`} className="text-center font-mono text-xs p-2 border-r">
-                                  {val || '-'}
-                                </td>
-                              )
-                            })
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </TabsContent>
-
-              {/* TAB: DETAIL SPAN */}
-              <TabsContent value="detail_span" className="m-0 focus-visible:outline-none">
-                <div className="p-3 border-b flex justify-between items-center bg-muted/30">
-                  <p className="text-xs text-muted-foreground hidden sm:block">Format mentah SPAN per Semester.</p>
-                  <Button size="sm" variant="outline" onClick={() => exportToExcel('DETAIL_SPAN')} className="gap-2 ml-auto h-8 text-xs">
-                    <Download className="h-3 w-3"/> Export SPAN
-                  </Button>
-                </div>
-                
-                <div className="overflow-auto custom-scrollbar relative max-h-[500px]">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead className="sticky top-0 z-40 bg-muted/80 backdrop-blur-sm shadow-[0_1px_0_0_hsl(var(--border))]">
-                      <tr>
-                        <th rowSpan={2} className="sticky left-0 z-50 bg-muted/90 p-3 font-semibold min-w-[200px] shadow-[1px_0_0_0_hsl(var(--border))]">Rank / Siswa</th>
-                        <th rowSpan={2} className="text-center p-2 font-semibold border-l">Jumlah</th>
-                        <th rowSpan={2} className="text-center p-2 font-semibold border-x">Rata-rata</th>
-                        
-                        {arraySemester.map(smt => {
-                          const activeMapels = activeMapelSPANPerSmt[smt]
-                          const colSpan = Math.max(1, activeMapels.length)
-                          return (
-                            <th key={`h-span-smt-${smt}`} colSpan={colSpan} className="text-center border-r p-2 font-semibold text-xs uppercase tracking-wider">
-                              SMT {smt}
-                            </th>
-                          )
-                        })}
-                      </tr>
-                      <tr className="text-xs border-t">
-                        {arraySemester.map(smt => {
-                          const activeMapels = activeMapelSPANPerSmt[smt]
-                          if (activeMapels.length === 0) {
-                            return <th key={`sub-span-${smt}-empty`} className="text-center p-2 border-r font-normal text-muted-foreground">-</th>
-                          }
-                          return activeMapels.map((mp: string) => (
-                            <th key={`sub-span-${smt}-${mp}`} className="text-center p-2 border-r font-medium min-w-[60px]">
-                              <span title={mp} className="cursor-help border-b border-dashed border-muted-foreground/50">{getShortMapel(mp)}</span>
-                            </th>
-                          ))
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody className="[&_tr:last-child]:border-0">
-                      {paginatedData.map((s) => (
-                        <tr key={`raw-span-${s.id}`} className="border-b transition-colors hover:bg-muted/50">
-                          <td className="sticky left-0 z-30 bg-background group-hover:bg-muted/50 p-3 shadow-[1px_0_0_0_hsl(var(--border))]">
-                            <div className="flex items-center gap-3">
-                              <span className="font-semibold text-muted-foreground text-xs w-4">{s.rankSpan}.</span>
-                              <div>
-                                <div className="font-medium">{s.nama_lengkap}</div>
-                                <div className="text-[11px] text-muted-foreground">{s.nisn} • {s.namaKelas}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="text-center p-2 border-l font-mono text-xs">{s.jumlahSpan}</td>
-                          <td className="text-center p-2 border-x font-mono font-medium text-xs bg-muted/20">{s.rataSpan}</td>
-                          
-                          {arraySemester.map(smt => {
-                            const activeMapels = activeMapelSPANPerSmt[smt]
-                            if (activeMapels.length === 0) {
-                              return <td key={`val-span-${s.id}-${smt}-empty`} className="text-center text-muted-foreground/50 p-2 border-r">-</td>
-                            }
-                            return activeMapels.map((mp: string) => {
-                              const key = `nilai_smt${smt}` as keyof typeof s.rekap_nilai_akademik
-                              const val = s.rekap_nilai_akademik?.[key]?.[mp]
-                              return (
-                                <td key={`val-span-${s.id}-${smt}-${mp}`} className="text-center font-mono text-xs p-2 border-r">
-                                  {val || '-'}
-                                </td>
-                              )
-                            })
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </TabsContent>
-
               {/* TAB SNBP */}
-              <TabsContent value="snbp" className="m-0 focus-visible:outline-none">
-                <div className="p-3 border-b flex justify-between items-center bg-muted/30">
-                  <p className="text-xs text-muted-foreground hidden sm:block">Kuota 40% (<strong className="text-foreground">{kuota40Persen} Teratas</strong>).</p>
-                  <Button size="sm" variant="outline" onClick={() => exportToExcel('SNBP')} className="gap-2 ml-auto h-8 text-xs">
-                    <Download className="h-3 w-3"/> Export Rank SNBP
-                  </Button>
-                </div>
-                <div className="overflow-auto custom-scrollbar max-h-[500px]">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead className="sticky top-0 z-40 bg-muted/80 backdrop-blur-sm shadow-[0_1px_0_0_hsl(var(--border))]">
-                      <tr className="text-xs uppercase tracking-wider text-muted-foreground">
-                        <th className="w-16 text-center p-3 font-semibold">Rank</th>
-                        <th className="p-3 font-semibold">Siswa</th>
-                        <th className="text-center p-3 font-semibold">Jumlah</th>
-                        <th className="text-center p-3 font-semibold">Rata-rata</th>
-                        <th className="text-center p-3 font-semibold">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="[&_tr:last-child]:border-0">
-                      {paginatedData.map((s) => {
-                        const isEligible = eligibleSnbpIds.has(s.id)
-                        return (
-                          <tr key={`snbp-${s.id}`} className={`border-b transition-colors hover:bg-muted/50 ${isEligible ? 'bg-primary/5' : ''}`}>
-                            <td className="text-center font-semibold text-muted-foreground p-3">{s.rankSnbp}</td>
-                            <td className="p-3">
-                              <div className="font-medium">{s.nama_lengkap}</div>
-                              <div className="text-[11px] text-muted-foreground">{s.nisn} • {s.namaKelas}</div>
-                            </td>
-                            <td className="text-center font-mono text-xs p-3">{s.jumlahSnbp}</td>
-                            <td className={`text-center font-mono font-medium p-3 ${isEligible ? 'text-primary' : ''}`}>{s.rataSnbp}</td>
-                            <td className="text-center p-3">
-                              {isEligible ? (
-                                <span className="inline-flex items-center gap-1 bg-primary text-primary-foreground px-2.5 py-0.5 rounded-full text-[10px] font-semibold tracking-wide">
-                                  <Sparkles className="h-3 w-3"/> ELIGIBLE
-                                </span>
-                              ) : (
-                                <span className="text-muted-foreground text-[10px] font-medium px-2.5 py-0.5 border rounded-full">Reguler</span>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+              <TabsContent value="snbp" className="m-0">
+                {viewMode === 'ranking' ? (
+                  <RankingTable
+                    rows={paginatedData}
+                    mode="snbp"
+                    bobotRapor={pengaturan.bobot_rapor}
+                    bobotUM={pengaturan.bobot_um}
+                    onSelectSiswa={setSelectedSiswa}
+                  />
+                ) : (
+                  <RincianMatrixTable
+                    rows={paginatedData}
+                    mode="snbp"
+                    arraySemester={arraySemester}
+                    activeMapelPerSmt={activeMapelPerSmt}
+                    kodeByMapel={kodeByMapel}
+                    onSelectSiswa={setSelectedSiswa}
+                  />
+                )}
               </TabsContent>
 
               {/* TAB SPAN */}
-              <TabsContent value="span" className="m-0 focus-visible:outline-none">
-                 <div className="p-3 border-b flex justify-between items-center bg-muted/30">
-                  <p className="text-xs text-muted-foreground hidden sm:block">Ranking Global berdasar mapel SPAN-PTKIN.</p>
-                  <Button size="sm" variant="outline" onClick={() => exportToExcel('SPAN')} className="gap-2 ml-auto h-8 text-xs">
-                    <Download className="h-3 w-3"/> Export Rank SPAN
-                  </Button>
-                </div>
-                <div className="overflow-auto custom-scrollbar max-h-[500px]">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead className="sticky top-0 z-40 bg-muted/80 backdrop-blur-sm shadow-[0_1px_0_0_hsl(var(--border))]">
-                      <tr className="text-xs uppercase tracking-wider text-muted-foreground">
-                        <th className="w-16 text-center p-3 font-semibold">Rank</th>
-                        <th className="p-3 font-semibold">Siswa</th>
-                        <th className="text-center p-3 font-semibold">Jumlah</th>
-                        <th className="text-center p-3 font-semibold">Rata-rata SPAN</th>
-                      </tr>
-                    </thead>
-                    <tbody className="[&_tr:last-child]:border-0">
-                      {paginatedData.map((s) => (
-                        <tr key={`span-rk-${s.id}`} className="border-b transition-colors hover:bg-muted/50">
-                          <td className="text-center font-semibold text-muted-foreground p-3">{s.rankSpan}</td>
-                          <td className="p-3">
-                            <div className="font-medium">{s.nama_lengkap}</div>
-                            <div className="text-[11px] text-muted-foreground">{s.nisn} • {s.namaKelas}</div>
-                          </td>
-                          <td className="text-center font-mono text-xs p-3">{s.jumlahSpan}</td>
-                          <td className="text-center font-mono font-medium p-3 bg-muted/20">{s.rataSpan}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              <TabsContent value="span" className="m-0">
+                {viewMode === 'ranking' ? (
+                  <RankingTable
+                    rows={paginatedData}
+                    mode="span"
+                    bobotRapor={pengaturan.bobot_rapor}
+                    bobotUM={pengaturan.bobot_um}
+                    onSelectSiswa={setSelectedSiswa}
+                  />
+                ) : (
+                  <RincianMatrixTable
+                    rows={paginatedData}
+                    mode="span"
+                    arraySemester={arraySemester}
+                    activeMapelPerSmt={activeMapelPerSmt}
+                    kodeByMapel={kodeByMapel}
+                    onSelectSiswa={setSelectedSiswa}
+                  />
+                )}
               </TabsContent>
 
-              {/* TAB IJAZAH */}
-              <TabsContent value="ijazah" className="m-0 focus-visible:outline-none">
-                 <div className="p-3 border-b flex justify-between items-center bg-muted/30">
-                  <p className="text-[11px] text-muted-foreground hidden sm:block">
-                    Format: ({bobotRapor*100}% Rata SMT) + ({bobotUM*100}% Nilai UM)
-                  </p>
-                  <Button size="sm" variant="outline" onClick={() => exportToExcel('IJAZAH')} className="gap-2 ml-auto h-8 text-xs">
-                    <Download className="h-3 w-3"/> Export Ijazah
-                  </Button>
-                </div>
-                <div className="overflow-auto custom-scrollbar max-h-[500px]">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead className="sticky top-0 z-40 bg-muted/80 backdrop-blur-sm shadow-[0_1px_0_0_hsl(var(--border))]">
-                      <tr className="text-xs uppercase tracking-wider text-muted-foreground">
-                        <th className="w-16 text-center p-3 font-semibold">Rank</th>
-                        <th className="p-3 font-semibold">Siswa</th>
-                        <th className="text-center p-3 font-semibold">Rapor ({bobotRapor*100}%)</th>
-                        <th className="text-center p-3 font-semibold">UM ({bobotUM*100}%)</th>
-                        <th className="text-center p-3 font-semibold text-primary">NILAI AKHIR</th>
-                      </tr>
-                    </thead>
-                    <tbody className="[&_tr:last-child]:border-0">
-                      {paginatedData.map((s) => (
-                        <tr key={`ijz-rk-${s.id}`} className="border-b transition-colors hover:bg-muted/50">
-                          <td className="text-center font-semibold text-muted-foreground p-3">{s.rankIjazah}</td>
-                          <td className="p-3">
-                            <div className="font-medium">{s.nama_lengkap}</div>
-                            <div className="text-[11px] text-muted-foreground">{s.nisn} • {s.namaKelas}</div>
-                          </td>
-                          <td className="text-center font-mono text-xs p-3">{s.rataSnbp}</td>
-                          <td className="text-center font-mono text-xs p-3">{s.rataUM}</td>
-                          <td className="text-center font-mono font-bold p-3 text-primary bg-primary/5">{s.nilaiAkhir}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              {/* TAB SIMULASI IJAZAH */}
+              <TabsContent value="ijazah" className="m-0">
+                <RankingTable
+                  rows={paginatedData}
+                  mode="ijazah"
+                  bobotRapor={pengaturan.bobot_rapor}
+                  bobotUM={pengaturan.bobot_um}
+                  onSelectSiswa={setSelectedSiswa}
+                />
               </TabsContent>
-              
-              {/* FOOTER PAGINATION */}
-              <PaginationFooter />
+
+              <DataPagination
+                total={finalFilteredData.length}
+                page={safePage}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+                entityLabel="siswa"
+                pageSizeOptions={[10, 20, 50, 100]}
+              />
             </>
           )}
         </div>
       </Tabs>
+
+      {/* Detail Siswa Drawer */}
+      <DetailSiswaSheet
+        siswa={selectedSiswa}
+        open={selectedSiswa !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedSiswa(null)
+        }}
+        pengaturan={pengaturan}
+        activeTab={activeTab}
+        totalSiswa={computed.students.length}
+      />
+
+      {/* Pengaturan & Import (Khusus Admin) */}
+      {canManage && (
+        <>
+          <PengaturanSheet
+            open={pengaturanOpen}
+            onOpenChange={setPengaturanOpen}
+            sessionKey={pengaturanSession}
+            initialTab={pengaturanTab}
+            pengaturan={pengaturan}
+            mapelList={mapelList}
+          />
+          <ImportNilaiDialog
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            sessionKey={importSession}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+function KpiCard({
+  label,
+  value,
+  subtext,
+  icon,
+  accent = 'slate',
+}: {
+  label: string
+  value: string
+  subtext: string
+  icon: React.ReactNode
+  accent?: 'slate' | 'emerald'
+}) {
+  const valueTone =
+    accent === 'emerald'
+      ? 'text-emerald-700 dark:text-emerald-400'
+      : 'text-slate-900 dark:text-slate-50'
+
+  return (
+    <div className="rounded-xl border border-surface bg-surface p-3.5 shadow-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{label}</span>
+        {icon}
+      </div>
+      <div className={`mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${valueTone}`}>
+        {value}
+      </div>
+      <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">{subtext}</div>
+    </div>
+  )
+}
+
+function RankingTable({
+  rows,
+  mode,
+  bobotRapor,
+  bobotUM,
+  onSelectSiswa,
+}: {
+  rows: AnalitikSiswaComputed[]
+  mode: AnalitikTab
+  bobotRapor: number
+  bobotUM: number
+  onSelectSiswa: (siswa: AnalitikSiswaComputed) => void
+}) {
+  return (
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={`Tabel pemeringkatan ${mode.toUpperCase()}`}
+      className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <table className="w-full border-separate border-spacing-0 text-sm">
+        <thead>
+          <tr className="bg-surface-2/80 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <th scope="col" className="w-16 border-b border-surface px-3 py-2.5 text-center">
+              Rank
+            </th>
+            <th scope="col" className="min-w-[200px] border-b border-surface px-3 py-2.5 text-left">
+              Siswa
+            </th>
+            <th scope="col" className="w-28 border-b border-surface px-3 py-2.5 text-left">
+              Kelas
+            </th>
+
+            {mode === 'snbp' && (
+              <>
+                <th scope="col" className="w-28 border-b border-surface px-3 py-2.5 text-right">
+                  Jumlah
+                </th>
+                <th scope="col" className="w-28 border-b border-surface px-3 py-2.5 text-right">
+                  Rata-rata
+                </th>
+                <th scope="col" className="w-32 border-b border-surface px-3 py-2.5 text-center">
+                  Status
+                </th>
+              </>
+            )}
+
+            {mode === 'span' && (
+              <>
+                <th scope="col" className="w-28 border-b border-surface px-3 py-2.5 text-right">
+                  Jumlah
+                </th>
+                <th scope="col" className="w-32 border-b border-surface px-3 py-2.5 text-right">
+                  Rata-rata SPAN
+                </th>
+              </>
+            )}
+
+            {mode === 'ijazah' && (
+              <>
+                <th scope="col" className="w-28 border-b border-surface px-3 py-2.5 text-right">
+                  Rapor ({bobotRapor}%)
+                </th>
+                <th scope="col" className="w-28 border-b border-surface px-3 py-2.5 text-right">
+                  UM ({bobotUM}%)
+                </th>
+                <th scope="col" className="w-32 border-b border-surface px-3 py-2.5 text-right text-emerald-700 dark:text-emerald-400">
+                  Nilai Akhir
+                </th>
+              </>
+            )}
+
+            <th scope="col" className="w-10 border-b border-surface px-2 py-2.5 text-right">
+              <span className="sr-only">Detail</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => {
+            const rank =
+              mode === 'span' ? s.rankSpan : mode === 'ijazah' ? s.rankIjazah : s.rankSnbp
+            const highlightEligible = mode === 'snbp' && s.isEligibleSnbp
+
+            return (
+              <tr
+                key={`${mode}-${s.id}`}
+                onClick={() => onSelectSiswa(s)}
+                className={`group cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/70 ${
+                  highlightEligible ? 'bg-emerald-50/35 dark:bg-emerald-950/15' : ''
+                }`}
+              >
+                <td className="border-b border-surface-2 px-3 py-3 text-center font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                  {rank}
+                </td>
+                <td className="border-b border-surface-2 px-3 py-3">
+                  <div className="font-medium text-slate-900 dark:text-slate-100">
+                    {s.nama_lengkap}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    NISN {s.nisn || '–'}
+                  </div>
+                </td>
+                <td className="border-b border-surface-2 px-3 py-3 text-xs text-slate-600 dark:text-slate-300">
+                  {s.namaKelas}
+                </td>
+
+                {mode === 'snbp' && (
+                  <>
+                    <td className="border-b border-surface-2 px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      {s.jumlahSnbp > 0 ? s.jumlahSnbp.toLocaleString('id-ID') : '–'}
+                    </td>
+                    <td
+                      className={`border-b border-surface-2 px-3 py-3 text-right font-mono text-sm font-semibold tabular-nums ${
+                        highlightEligible
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {formatScore(s.rataSnbp)}
+                    </td>
+                    <td className="border-b border-surface-2 px-3 py-3 text-center">
+                      {s.isEligibleSnbp ? (
+                        <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          Eligible
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400 dark:text-slate-500">Reguler</span>
+                      )}
+                    </td>
+                  </>
+                )}
+
+                {mode === 'span' && (
+                  <>
+                    <td className="border-b border-surface-2 px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      {s.jumlahSpan > 0 ? s.jumlahSpan.toLocaleString('id-ID') : '–'}
+                    </td>
+                    <td className="border-b border-surface-2 px-3 py-3 text-right font-mono text-sm font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatScore(s.rataSpan)}
+                    </td>
+                  </>
+                )}
+
+                {mode === 'ijazah' && (
+                  <>
+                    <td className="border-b border-surface-2 px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      {formatScore(s.rataSnbp)}
+                    </td>
+                    <td className="border-b border-surface-2 px-3 py-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      {formatScore(s.rataUM)}
+                    </td>
+                    <td className="border-b border-surface-2 bg-emerald-50/30 px-3 py-3 text-right font-mono text-sm font-bold tabular-nums text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400">
+                      {formatScore(s.nilaiAkhir)}
+                    </td>
+                  </>
+                )}
+
+                <td className="border-b border-surface-2 px-2 py-3 text-right">
+                  <button
+                    type="button"
+                    aria-label={`Lihat rincian nilai ${s.nama_lengkap}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onSelectSiswa(s)
+                    }}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-surface-2 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function RincianMatrixTable({
+  rows,
+  mode,
+  arraySemester,
+  activeMapelPerSmt,
+  kodeByMapel,
+  onSelectSiswa,
+}: {
+  rows: AnalitikSiswaComputed[]
+  mode: 'snbp' | 'span'
+  arraySemester: readonly number[]
+  activeMapelPerSmt: Record<1 | 2 | 3 | 4 | 5, string[]>
+  kodeByMapel: Record<string, string>
+  onSelectSiswa: (siswa: AnalitikSiswaComputed) => void
+}) {
+  return (
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={`Tabel rincian mapel ${mode.toUpperCase()}`}
+      className="max-h-[580px] overflow-auto custom-scrollbar focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <table className="w-full border-separate border-spacing-0 text-xs sm:text-sm">
+        <thead className="sticky top-0 z-30 bg-surface-2">
+          <tr className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <th
+              rowSpan={2}
+              scope="col"
+              className="sticky left-0 top-0 z-40 min-w-[220px] sm:min-w-[250px] border-b border-r border-surface bg-surface-2 px-3 py-2.5 text-left shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_6px_-2px_rgba(0,0,0,0.45)]"
+            >
+              Rank / Siswa
+            </th>
+            <th
+              rowSpan={2}
+              scope="col"
+              className="min-w-[74px] border-b border-r border-surface px-2.5 py-2.5 text-right"
+            >
+              Jumlah
+            </th>
+            <th
+              rowSpan={2}
+              scope="col"
+              className="min-w-[82px] border-b border-r border-surface px-2.5 py-2.5 text-right"
+            >
+              Rata-rata
+            </th>
+
+            {arraySemester.map((smt) => {
+              const activeMapels = activeMapelPerSmt[smt as 1 | 2 | 3 | 4 | 5] || []
+              const colSpan = Math.max(1, activeMapels.length)
+              return (
+                <th
+                  key={`h-${mode}-smt-${smt}`}
+                  colSpan={colSpan}
+                  scope="colgroup"
+                  className="border-b border-r border-surface px-2 py-2 text-center text-[11px] uppercase tracking-wider"
+                >
+                  SMT {smt}
+                </th>
+              )
+            })}
+          </tr>
+
+          <tr className="text-[11px] text-slate-500 dark:text-slate-400">
+            {arraySemester.map((smt) => {
+              const activeMapels = activeMapelPerSmt[smt as 1 | 2 | 3 | 4 | 5] || []
+              if (activeMapels.length === 0) {
+                return (
+                  <th
+                    key={`sub-${mode}-${smt}-empty`}
+                    scope="col"
+                    className="min-w-[44px] border-b border-r border-surface bg-surface-2 px-2 py-1.5 text-center font-normal"
+                  >
+                    –
+                  </th>
+                )
+              }
+              return activeMapels.map((mp) => (
+                <th
+                  key={`sub-${mode}-${smt}-${mp}`}
+                  scope="col"
+                  title={mp}
+                  className="min-w-[54px] border-b border-r border-surface bg-surface-2 px-2 py-1.5 text-center font-medium whitespace-nowrap cursor-help"
+                >
+                  <span className="border-b border-dashed border-slate-300 dark:border-slate-600">
+                    {getShortMapelLabel(mp, kodeByMapel)}
+                  </span>
+                </th>
+              ))
+            })}
+          </tr>
+        </thead>
+
+        <tbody>
+          {rows.map((s) => {
+            const rank = mode === 'span' ? s.rankSpan : s.rankSnbp
+            const jumlah = mode === 'span' ? s.jumlahSpan : s.jumlahSnbp
+            const rata = mode === 'span' ? s.rataSpan : s.rataSnbp
+
+            return (
+              <tr
+                key={`mat-${mode}-${s.id}`}
+                onClick={() => onSelectSiswa(s)}
+                className="group cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/70"
+              >
+                <td className="sticky left-0 z-20 border-b border-r border-surface-2 bg-surface px-3 py-2.5 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.08)] group-hover:bg-slate-50 dark:shadow-[2px_0_6px_-2px_rgba(0,0,0,0.35)] dark:group-hover:bg-slate-800/70">
+                  <div className="flex items-center gap-2.5">
+                    <span className="min-w-[2.25rem] text-center text-xs font-semibold tabular-nums text-slate-400">
+                      #{rank}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+                        {s.nama_lengkap}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {s.nisn || '–'} · {s.namaKelas}
+                      </div>
+                    </div>
+                  </div>
+                </td>
+
+                <td className="border-b border-r border-surface-2 px-2.5 py-2.5 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                  {jumlah > 0 ? jumlah.toLocaleString('id-ID') : '–'}
+                </td>
+                <td className="border-b border-r border-surface-2 bg-surface-2/40 px-2.5 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatScore(rata)}
+                </td>
+
+                {arraySemester.map((smt) => {
+                  const activeMapels = activeMapelPerSmt[smt as 1 | 2 | 3 | 4 | 5] || []
+                  if (activeMapels.length === 0) {
+                    return (
+                      <td
+                        key={`val-${mode}-${s.id}-${smt}-empty`}
+                        className="border-b border-r border-surface-2 px-2 py-2.5 text-center text-xs text-slate-400"
+                      >
+                        –
+                      </td>
+                    )
+                  }
+                  const key = `nilai_smt${smt}` as keyof AnalitikNilaiRekap
+                  return activeMapels.map((mp) => {
+                    const rawVal = s.rekap_nilai_akademik?.[key]?.[mp]
+                    const display =
+                      typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0
+                        ? rawVal
+                        : '–'
+                    return (
+                      <td
+                        key={`val-${mode}-${s.id}-${smt}-${mp}`}
+                        className="border-b border-r border-surface-2 px-2 py-2.5 text-center font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300"
+                      >
+                        {display}
+                      </td>
+                    )
+                  })
+                })}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
     </div>
   )
 }

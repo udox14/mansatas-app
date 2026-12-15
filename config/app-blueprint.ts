@@ -191,6 +191,25 @@ export const APP_MODULES: ModuleItem[] = [
     inputs: ['File Excel/RDM nilai per semester', 'Filter kelas, semester, dan batas KKM'],
     outputs: ['Rekap nilai per kelas & semester', 'File Excel rekap nilai (lembar per semester + Ringkasan, sel di bawah KKM ditandai)', 'Notifikasi ketersediaan nilai ke orang tua'],
   },
+  {
+    id: 'analitik',
+    title: 'Analitik Kelulusan & SNBP',
+    href: '/dashboard/analitik',
+    domain: 'kbm',
+    summary: 'Pemeringkatan nilai rapor semester 1–5 kelas 12, kuota SNBP 40%, SPAN-PTKIN, rincian PDSS, dan simulasi nilai ijazah.',
+    description: 'Menyajikan 4 ringkasan KPI kelas 12 serta tiga tab utama (SNBP 40%, SPAN-PTKIN, dan Simulasi Ijazah) dengan pilihan mode Ranking dan Rincian Mapel serta laci rincian nilai per siswa. Pengaturan daftar mapel acuan SNBP/SPAN dan bobot Rapor vs Ujian Madrasah tersedia di laci Pengaturan khusus peran administratif, lengkap dengan import nilai Excel RDM/UM (termasuk normalisasi alias IPAT/IPST) dan ekspor format PDSS/SPAN tanpa menuliskan angka 0 pada sel kosong.',
+    roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru', 'guru_bk', 'wali_kelas'],
+    keyFeatures: [
+      '4 kartu ringkasan KPI (total siswa kelas 12, kuota SNBP 40% beserta nilai batas eligible, rata-rata angkatan per jalur, dan konfigurasi aktif)',
+      'Tiga tab utama (SNBP 40%, SPAN-PTKIN, Simulasi Ijazah) dengan toggle mode Ranking | Rincian Mapel',
+      'Laci rincian nilai per siswa (semester 1–5 dan Ujian Madrasah) dengan klik baris langsung dari tabel',
+      'Laci Pengaturan (khusus pimpinan/admin) untuk memilih serta mengurutkan mapel SNBP/SPAN dan mengatur bobot Rapor vs UM',
+      'Import batch Excel RDM termasuk kolom Ujian Madrasah (nilai_um) dengan kanonisasi alias mapel dan invalidasi cache Rekap Nilai',
+      'Ekspor Excel 5 format (Ranking SNBP, PDSS Detail, Ranking SPAN, Detail SPAN, Simulasi Ijazah) dengan kolom aktif akurat',
+    ],
+    inputs: ['Data nilai rapor semester 1–5 dan UM', 'Konfigurasi mapel SNBP/SPAN dan bobot Rapor/UM', 'Filter kelas, status eligible, semester, dan pencarian nama/NISN'],
+    outputs: ['Daftar pemeringkatan eligible SNBP 40% dan SPAN-PTKIN', 'Simulasi nilai akhir ijazah', 'File Excel laporan dan format PDSS/SPAN'],
+  },
 
   {
     id: 'cuti-guru',
