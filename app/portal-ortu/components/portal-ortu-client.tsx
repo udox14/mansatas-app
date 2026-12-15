@@ -38,6 +38,7 @@ import {
 import { MobileBottomNav } from './mobile-bottom-nav'
 import { PortalBiodataSection } from './portal-biodata-section'
 import { PortalPsikotesSection } from './portal-psikotes-section'
+import { PortalSnbpSection } from './portal-snbp-section'
 import { PortalFinanceReminderDialog } from './portal-finance-reminder-dialog'
 import { PortalPageHeader, StandardCard } from './portal-ui'
 import { PortalTabRetryCard, PortalTabSkeleton } from './portal-tab-skeleton'
@@ -1026,6 +1027,14 @@ export function PortalOrtuClient({ data }: { data: any }) {
             </div>
           </div>
         </section>
+
+        {data.snbpSummary && (
+          <PortalSnbpSection
+            snbpSummary={data.snbpSummary}
+            profil={profil}
+            kelasLabel={kelasLabel}
+          />
+        )}
 
         {tkaSummary && (
           <StandardCard data-tour-id="beranda-tka" className="order-2 overflow-hidden p-0">

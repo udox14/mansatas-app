@@ -309,6 +309,76 @@ body {
   overflow-y: auto;
 }
 
+/* Portal Orang Tua — Kartu & Form SNBP (container queries + deferred validation) */
+.snbp-portal-card {
+  container: snbp-card / inline-size;
+}
+.snbp-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.snbp-meta-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.snbp-action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.snbp-card-header > *,
+.snbp-meta-grid > *,
+.snbp-action-bar > * {
+  min-inline-size: 0;
+}
+@container snbp-card (inline-size >= 30rem) {
+  .snbp-meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1.25rem;
+  }
+}
+@container snbp-card (inline-size >= 34rem) {
+  .snbp-card-header {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .snbp-action-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+  }
+}
+@container snbp-card (inline-size >= 44rem) {
+  .snbp-meta-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.snbp-confirm-form .snbp-field-input:is(:user-invalid, [aria-invalid="true"]) {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}
+.snbp-confirm-form .snbp-field-input:user-valid {
+  border-color: #246142;
+}
+.snbp-confirm-form .snbp-field-textarea {
+  min-block-size: 6.5rem;
+  max-block-size: 14rem;
+  field-sizing: content;
+}
+@media (pointer: coarse) {
+  .snbp-portal-card :where(button, a),
+  .snbp-confirm-form :where(button, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+    min-block-size: 48px;
+  }
+}
+
 /* Print styles – base resets only (each component defines its own @page size) */
 @media print {
   body {

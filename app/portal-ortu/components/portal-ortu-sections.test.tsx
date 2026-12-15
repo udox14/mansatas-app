@@ -4,6 +4,8 @@ import { PortalBiodataSection } from './portal-biodata-section'
 import { PortalPsikotesSection } from './portal-psikotes-section'
 import { PortalFinanceReminderDialog } from './portal-finance-reminder-dialog'
 import { PortalOrtuClient } from './portal-ortu-client'
+import { PortalSnbpSection } from './portal-snbp-section'
+import { DEFAULT_SNBP_ANNOUNCEMENT, type ParentSnbpPortalSummary } from '@/lib/snbp-announcement-shared'
 
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: ({ open, children }: { open?: boolean; children: React.ReactNode }) => (open ? <div data-testid="dialog-mock">{children}</div> : null),
@@ -306,5 +308,92 @@ describe('Portal Orang Tua new sections and financial shortcut', () => {
       />
     )
     expect(psikotesSkeletonHtml).toContain('Memuat hasil psikotes...')
+  })
+
+  it('renders clean SNBP card variants for eligible pending, eligible confirmed, and non-eligible stage 1', () => {
+    const baseConfig = {
+      id: 'ann-1',
+      tahun_ajaran_id: 'ta-1',
+      ...DEFAULT_SNBP_ANNOUNCEMENT,
+      is_published: true,
+      published_at: '2026-12-15T07:00:00Z',
+      published_by_name: 'Admin Kurikulum',
+    }
+
+    const pendingSummary: ParentSnbpPortalSummary = {
+      config: baseConfig,
+      isEligible: true,
+      entry: {
+        id: 'sas-1',
+        rank_snapshot: 12,
+        rata_snapshot: 91.45,
+        kuota_persen_snapshot: 30,
+        kelas_nama_snapshot: '12-6 MIPA-MTK',
+        eligibility_source: 'kuota_utama',
+        parent_decision: 'belum',
+        parent_name: null,
+        parent_address: null,
+        parent_phone: null,
+        student_phone: null,
+        decline_reason: null,
+        confirmed_at: null,
+      },
+      defaultParentName: 'Budi Santoso',
+      defaultParentAddress: 'Jl. Singaparna No. 10',
+      defaultParentPhone: '081234567890',
+      defaultStudentPhone: '',
+      bkContacts: [{ id: 'bk-1', nama_lengkap: 'Ai Nurhasanah, S.Pd.', nomor_whatsapp: '081299998888' }],
+    }
+
+    const pendingHtml = renderToStaticMarkup(
+      <PortalSnbpSection
+        snbpSummary={pendingSummary}
+        profil={{ nama_lengkap: 'Syifa Auliya Nurwiddatillah', nisn: '3098005047' }}
+        kelasLabel="12-6 MIPA-MTK"
+      />
+    )
+    expect(pendingHtml).toContain('snbp-portal-card')
+    expect(pendingHtml).toContain('Pengumuman Eligible SNBP 2027')
+    expect(pendingHtml).toContain('Menunggu konfirmasi')
+    expect(pendingHtml).toContain('Status Kuota')
+    expect(pendingHtml).toContain('Batas Konfirmasi')
+    expect(pendingHtml).toContain('Isi Pernyataan &amp; Konfirmasi')
+    expect(pendingHtml).toContain('WA Guru BK · Ai Nurhasanah, S.Pd.')
+
+    const confirmedSummary: ParentSnbpPortalSummary = {
+      ...pendingSummary,
+      entry: {
+        ...pendingSummary.entry!,
+        eligibility_source: 'pengganti',
+        parent_decision: 'mengikuti',
+        parent_name: 'Budi Santoso',
+        confirmed_at: '2026-12-16T08:30:00Z',
+      },
+    }
+    const confirmedHtml = renderToStaticMarkup(
+      <PortalSnbpSection
+        snbpSummary={confirmedSummary}
+        profil={{ nama_lengkap: 'Syifa Auliya Nurwiddatillah', nisn: '3098005047' }}
+        kelasLabel="12-6 MIPA-MTK"
+      />
+    )
+    expect(confirmedHtml).toContain('Mengikuti SNBP')
+    expect(confirmedHtml).toContain('Peserta Pengganti')
+    expect(confirmedHtml).toContain('Unduh Surat Pernyataan (PDF)')
+
+    const nonEligibleHtml = renderToStaticMarkup(
+      <PortalSnbpSection
+        snbpSummary={{
+          ...pendingSummary,
+          isEligible: false,
+          entry: null,
+        }}
+        profil={{ nama_lengkap: 'Ahmad Fauzan', nisn: '0091234567' }}
+        kelasLabel="12-1 MIPA"
+      />
+    )
+    expect(nonEligibleHtml).toContain('Belum masuk tahap 1')
+    expect(nonEligibleHtml).toContain('belum termasuk dalam daftar sementara')
+    expect(nonEligibleHtml).toContain('Konsultasi Guru BK · Ai Nurhasanah, S.Pd.')
   })
 })
