@@ -158,6 +158,27 @@ describe('computeAnalitikSiswa', () => {
 
     expect(res.students[0].nilaiAkhir).toBe(88)
   })
+
+  it('supports configurable 30% stage quota vs 40% full quota', () => {
+    const students = Array.from({ length: 10 }, (_, idx) =>
+      makeStudent(String(idx + 1), `Siswa ${idx + 1}`, `00${idx + 1}`, 'k1', '1', {
+        nilai_smt1: { Matematika: 95 - idx },
+      })
+    )
+
+    const res30 = computeAnalitikSiswa(students, settings, { kuotaPersen: 30 })
+    expect(res30.kuotaPersen).toBe(30)
+    expect(res30.kuotaCount).toBe(3)
+    expect(res30.kuota40Persen).toBe(4)
+    expect(res30.eligibleCount).toBe(3)
+    expect(res30.cutoffSnbp).toBe(93)
+
+    const res40 = computeAnalitikSiswa(students, settings, { kuotaPersen: 40 })
+    expect(res40.kuotaPersen).toBe(40)
+    expect(res40.kuotaCount).toBe(4)
+    expect(res40.eligibleCount).toBe(4)
+    expect(res40.cutoffSnbp).toBe(92)
+  })
 })
 
 describe('filterAndSortAnalitik', () => {

@@ -51,11 +51,13 @@ export type AnalitikSiswaComputed = AnalitikSiswaRaw & {
   isEligibleSnbp: boolean
 }
 
-export type AnalitikTab = 'snbp' | 'span' | 'ijazah'
+export type AnalitikTab = 'snbp' | 'span' | 'ijazah' | 'persetujuan'
 export type AnalitikStatusFilter = 'ALL' | 'ELIGIBLE' | 'REGULER'
 
 export type AnalitikComputedResult = {
   students: AnalitikSiswaComputed[]
+  kuotaPersen: number
+  kuotaCount: number
   kuota40Persen: number
   eligibleCount: number
   eligibleSnbpIds: Set<string>
@@ -208,9 +210,15 @@ function compareMetricDesc(
 
 export function computeAnalitikSiswa(
   dataSiswa: AnalitikSiswaRaw[],
-  rawPengaturan: Partial<AnalitikPengaturan> | null | undefined
+  rawPengaturan: Partial<AnalitikPengaturan> | null | undefined,
+  options?: { kuotaPersen?: number }
 ): AnalitikComputedResult {
   const pengaturan = normalizePengaturan(rawPengaturan)
+  const rawPct = options?.kuotaPersen
+  const kuotaPersen =
+    typeof rawPct === 'number' && Number.isFinite(rawPct)
+      ? Math.round(Math.min(100, Math.max(1, rawPct)))
+      : 40
   const bobotRaporPct = pengaturan.bobot_rapor
   const bobotUmPct = pengaturan.bobot_um
 
@@ -292,8 +300,9 @@ export function computeAnalitikSiswa(
   })
 
   const kuota40Persen = Math.floor(computed.length * 0.4)
+  const kuotaCount = Math.floor((computed.length * kuotaPersen) / 100)
   const eligibleStudents = sortedSnbp
-    .slice(0, kuota40Persen)
+    .slice(0, kuotaCount)
     .filter((s) => s.rawRataSnbp > 0)
 
   const eligibleSnbpIds = new Set(eligibleStudents.map((s) => s.id))
@@ -326,6 +335,8 @@ export function computeAnalitikSiswa(
 
   return {
     students: computed,
+    kuotaPersen,
+    kuotaCount,
     kuota40Persen,
     eligibleCount: eligibleStudents.length,
     eligibleSnbpIds,
