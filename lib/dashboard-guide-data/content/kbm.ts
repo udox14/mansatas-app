@@ -1240,32 +1240,46 @@ export const KBM_GUIDES: DashboardGuideEntry[] = [
     featureId: 'analitik',
     title: 'Analitik Kelulusan & SNBP',
     route: '/dashboard/analitik',
-    keywords: ['snbp', 'pdss', 'span-ptkin', 'kuota 40%', 'ijazah', 'bobot rapor', 'ranking', 'kelas 12', 'ujian madrasah'],
-    summary: 'Analisis nilai rapor semester 1–5 kelas 12, pemeringkatan kuota SNBP 40%, SPAN-PTKIN, rincian mapel PDSS, serta simulasi nilai ijazah.',
-    purpose: 'Membantu pimpinan dan tim kurikulum menyusun daftar siswa eligible SNBP/SPAN-PTKIN secara objektif berdasarkan mata pelajaran PDSS dan bobot rapor yang dikonfigurasi.',
+    keywords: ['snbp', 'pdss', 'span-ptkin', 'kuota 30%', 'kuota 40%', 'ijazah', 'bobot rapor', 'ranking', 'kelas 12', 'persetujuan ortu', 'pengganti', 'surat pernyataan'],
+    summary: 'Analisis nilai rapor kelas 12, publikasi kuota SNBP bertahap (30%→40%), cetak pengumuman & surat pernyataan, serta pantauan persetujuan orang tua dan pengganti.',
+    purpose: 'Membantu pimpinan, tim kurikulum, guru BK, dan wali kelas menyusun daftar siswa eligible SNBP/SPAN-PTKIN, memublikasikan pengumuman bertahap, memantau kesanggupan orang tua, serta menunjuk pengganti bagi siswa yang mengundurkan diri.',
     roleNotes: [
       {
         roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad'],
-        summary: 'Melihat seluruh tab analisis, membuka rincian nilai siswa, mengekspor Excel, mengimpor nilai RDM/UM dari Excel, serta mengatur mapel SNBP/SPAN dan bobot Rapor vs UM melalui panel Pengaturan.',
+        summary: 'Mengelola mapel SNBP/SPAN dan bobot ijazah, mengimpor nilai RDM/UM, memublikasikan kuota 30% hingga 40%, mencetak PDF/Excel pengumuman, membuka ulang konfirmasi, serta menunjuk pengganti lintas semua kelas.',
       },
       {
-        roles: ['guru', 'guru_bk', 'wali_kelas'],
-        summary: 'Memantau tabel pemeringkatan, rincian nilai per siswa, serta mengekspor daftar pemeringkatan sesuai akses baca tanpa akses mengubah pengaturan maupun impor nilai.',
+        roles: ['guru_bk'],
+        summary: 'Memantau persetujuan orang tua di kelas binaan BK, mengunduh Surat Pernyataan PDF, mengirim pengingat WhatsApp, serta menunjuk siswa pengganti bagi siswa binaan yang memilih Tidak Mengikuti SNBP.',
+      },
+      {
+        roles: ['wali_kelas'],
+        summary: 'Memantau status konfirmasi orang tua di kelas binaannya, mencetak pengumuman kelas binaan, mengunduh Surat Pernyataan PDF, dan mengirim pengingat WhatsApp ke orang tua yang belum konfirmasi.',
       },
     ],
     tabs: [
-      { label: 'SNBP 40%', description: 'Pemeringkatan menyeluruh siswa kelas 12 dengan batas kuota 40% teratas lintas seluruh rombel, dilengkapi mode Ranking dan Rincian Mapel (PDSS).' },
+      { label: 'SNBP (30% / 40%)', description: 'Pemeringkatan menyeluruh siswa kelas 12 sesuai kuota tahap pengumuman aktif (mis. 30% sebelum TKA atau 40% penuh) dalam mode Ranking dan Rincian Mapel (PDSS).' },
       { label: 'SPAN-PTKIN', description: 'Pemeringkatan nilai siswa berdasarkan mata pelajaran acuan jalur SPAN-PTKIN dalam mode Ranking maupun Rincian Mapel.' },
       { label: 'Simulasi Ijazah', description: 'Perhitungan simulasi nilai akhir menggunakan kombinasi Bobot Rapor (bawaan 60%) dan Bobot Ujian Madrasah (40%).' },
+      { label: 'Persetujuan Ortu', description: 'Pantauan status konfirmasi orang tua (Mengikuti, Tidak Mengikuti, Belum Konfirmasi), pengingat WA, unduh Surat Pernyataan PDF, dan penunjukan pengganti.' },
     ],
     workflows: [
       {
-        id: 'tampilkan-ranking-snbp',
-        title: 'Meninjau & Mengekspor Simulasi Kuota SNBP 40%',
+        id: 'publikasi-dan-cetak-snbp',
+        title: 'Memublikasikan Pengumuman Eligible SNBP 30% & Mencetak Dokumen',
+        roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad'],
         steps: [
-          'Halaman langsung menampilkan seluruh siswa aktif kelas 12 secara terpaginasi. Gunakan filter Kelas, Status (Eligible/Reguler), atau pencarian Nama/NISN bila diperlukan.',
-          'Gunakan tombol mode Ranking | Rincian Mapel di kanan tab untuk beralih antara daftar peringkat ringkas dan matriks nilai per semester (PDSS/SPAN).',
-          'Klik salah satu baris siswa untuk membuka laci rincian nilai per semester dan mapel, atau klik tombol Export untuk mengunduh laporan Excel sesuai tab dan mode aktif.',
+          'Klik tombol Publikasi SNBP di kanan atas, pilih preset 30% (Tahap 1 sebelum TKA) atau 40% (Penuh), sesuaikan catatan serta batas tanggal konfirmasi, lalu klik Publikasikan ke Portal.',
+          'Gunakan tombol Cetak Pengumuman untuk mengunduh PDF berkop surat atau Excel terformat 2 sheet (dapat memilih Peserta Aktif atau Semua Riwayat, serta menyertakan atau menyembunyikan nilai/status).',
+        ],
+      },
+      {
+        id: 'tunjuk-pengganti-snbp',
+        title: 'Menunjuk Siswa Pengganti bagi Siswa yang Mengundurkan Diri',
+        roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru_bk'],
+        steps: [
+          'Buka tab Persetujuan Ortu dan saring status Perlu Pengganti untuk melihat siswa yang orang tuanya memilih Tidak Mengikuti.',
+          'Klik Pilih Pengganti pada baris siswa tersebut, tinjau rekomendasi peringkat SNBP tertinggi berikutnya (atau cari siswa lain), isi catatan bila perlu, lalu klik Tetapkan sebagai Pengganti.',
         ],
       },
       {
@@ -1280,17 +1294,18 @@ export const KBM_GUIDES: DashboardGuideEntry[] = [
       },
     ],
     importantRules: [
-      'Hanya memproses siswa aktif tingkat 12 pada Tahun Ajaran aktif dengan kanonisasi otomatis kode mapel dan alias IPAT/IPST.',
-      'Kuota SNBP 40% dihitung dari 40% jumlah seluruh siswa kelas 12 lintas rombel; siswa yang belum memiliki nilai rapor (rata-rata 0) tidak ditetapkan sebagai Eligible.',
-      'Nilai kosong atau 0 tidak diikutsertakan sebagai pembagi rata-rata, dan ekspor rincian PDSS/SPAN membiarkan sel kosong tanpa diisi angka 0.',
+      'Saat kuota pengumuman dinaikkan dari 30% ke 40% setelah nilai TKA terbit, persetujuan orang tua yang sudah masuk dan peserta pengganti tetap dipertahankan.',
+      'Setelah orang tua menyelesaikan konfirmasi berlapis di Portal Orang Tua, status terkunci otomatis dan hanya Admin yang dapat membukanya ulang lewat tombol Buka Ulang.',
+      'Akses Guru BK dan Wali Kelas otomatis dibatasi hanya pada siswa di kelas binaannya dengan peringkat global tetap dihitung lintas seluruh siswa kelas 12 aktif.',
+      'Kuota SNBP tidak menetapkan siswa yang belum memiliki nilai rapor (rata-rata 0) sebagai Eligible, dan ekspor rincian PDSS/SPAN membiarkan sel kosong tanpa angka 0.',
     ],
     troubleshooting: [
       {
-        id: 'nilai-belum-terhitung-mapel',
-        problem: 'Rata-rata SNBP atau SPAN masih menampilkan tanda strip (–) padahal nilai rapor sudah diimpor.',
-        cause: 'Daftar mata pelajaran acuan SNBP/SPAN belum dipilih di panel Pengaturan atau belum ada nilai pada mapel tersebut.',
+        id: 'tidak-bisa-reset-sudah-diganti',
+        problem: 'Tombol Buka Ulang tidak muncul pada siswa yang memilih Tidak Mengikuti.',
+        cause: 'Siswa tersebut sudah memiliki peserta pengganti aktif sehingga konfirmasinya tidak dapat dibuka ulang langsung.',
         solution: [
-          'Klik tombol Pengaturan di kanan atas (khusus pimpinan/admin), pilih mata pelajaran acuan pada sub-tab Mapel SNBP atau Mapel SPAN, lalu simpan.',
+          'Bila pengganti belum konfirmasi dan perlu dibatalkan, klik Batal Pengganti pada baris siswa pengganti terlebih dahulu sebelum membuka ulang konfirmasi siswa awal.',
         ],
       },
       {

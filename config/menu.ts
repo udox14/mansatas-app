@@ -357,11 +357,11 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: 'analitik',
-    title: 'Analitik Akademik',
+    title: 'Analitik Kelulusan & SNBP',
     href: '/dashboard/analitik',
     icon: LineChart,
-    roles: ['super_admin', 'kepsek', 'wakamad'],
-    desc: 'Analisis nilai Rapor Digital Madrasah (RDM) dan simulasi pemeringkatan kuota Eligible SNBP'
+    roles: ['super_admin', 'admin_tu', 'kepsek', 'wakamad', 'guru_bk', 'wali_kelas'],
+    desc: 'Pemeringkatan nilai RDM kelas 12, publikasi kuota SNBP (30%→40%), persetujuan orang tua, dan penunjukan pengganti'
   },
   {
     id: 'verifikasi-siswa',

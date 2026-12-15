@@ -158,8 +158,8 @@ export const GUIDE_INDEX: DashboardGuideMeta[] = [
     featureId: 'analitik',
     title: 'Analitik Kelulusan & SNBP',
     route: '/dashboard/analitik',
-    summary: 'Analisis nilai rapor semester 1–5 kelas 12, pemeringkatan kuota SNBP 40%, SPAN-PTKIN, rincian mapel PDSS, serta simulasi nilai ijazah.',
-    keywords: ['snbp', 'pdss', 'span-ptkin', 'kuota 40%', 'ijazah', 'bobot rapor', 'ranking', 'kelas 12', 'ujian madrasah'],
+    summary: 'Analisis nilai rapor kelas 12, publikasi kuota SNBP bertahap (30%→40%), cetak pengumuman & surat pernyataan, serta pantauan persetujuan orang tua dan pengganti.',
+    keywords: ['snbp', 'pdss', 'span-ptkin', 'kuota 30%', 'kuota 40%', 'ijazah', 'bobot rapor', 'ranking', 'kelas 12', 'persetujuan ortu', 'pengganti', 'surat pernyataan'],
   },
   {
     id: 'tahfidz',
