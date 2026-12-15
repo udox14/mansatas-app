@@ -38,6 +38,12 @@ import {
   getParentDisciplineData,
   getParentDisciplineSettings,
 } from '@/lib/parent-discipline'
+import {
+  buildSnbpStatementText,
+  SNBP_STATEMENT_VERSION,
+  validateParentSnbpConfirmation,
+} from '@/lib/snbp-announcement'
+import { ensureSnbpAnnouncementSchema } from '@/lib/snbp-announcement-schema'
 
 type SummonResponse = 'hadir' | 'reschedule'
 const SEMESTER_NILAI_COLUMNS = ['nilai_smt1', 'nilai_smt2', 'nilai_smt3', 'nilai_smt4', 'nilai_smt5', 'nilai_smt6'] as const
@@ -563,4 +569,109 @@ export async function changeOwnParentPassword(payload: {
 
   revalidatePath('/portal-ortu')
   return { success: 'Password berhasil diperbarui.' }
+}
+
+export async function submitParentSnbpDecision(payload: unknown) {
+  const session = await requireParentSession()
+  const validated = validateParentSnbpConfirmation((payload || {}) as any)
+  if ('error' in validated) {
+    return { error: validated.error }
+  }
+
+  const db = await getDB()
+  await ensureSnbpAnnouncementSchema(db)
+
+  const context = await db
+    .prepare(`
+      SELECT k.tingkat, ta.id AS tahun_ajaran_id
+      FROM siswa s
+      LEFT JOIN kelas k ON k.id = s.kelas_id
+      LEFT JOIN tahun_ajaran ta ON ta.is_active = 1
+      WHERE s.id = ?
+      LIMIT 1
+    `)
+    .bind(session.user.siswa_id)
+    .first<{ tingkat: number | null; tahun_ajaran_id: string | null }>()
+
+  if (!context?.tahun_ajaran_id || Number(context.tingkat) !== 12) {
+    return { error: 'Konfirmasi SNBP hanya berlaku untuk siswa kelas 12 pada tahun ajaran aktif.' }
+  }
+
+  const entry = await db
+    .prepare(`
+      SELECT sas.id, sas.parent_decision, sa.tahun_snbp, sa.is_published
+      FROM snbp_announcement_students sas
+      JOIN snbp_announcements sa ON sa.id = sas.announcement_id
+      WHERE sa.tahun_ajaran_id = ? AND sas.siswa_id = ?
+      LIMIT 1
+    `)
+    .bind(context.tahun_ajaran_id, session.user.siswa_id)
+    .first<{
+      id: string
+      parent_decision: string
+      tahun_snbp: number
+      is_published: number
+    }>()
+
+  if (!entry || Number(entry.is_published) !== 1) {
+    return { error: 'Pengumuman eligible SNBP untuk siswa ini belum aktif.' }
+  }
+
+  if (entry.parent_decision !== 'belum') {
+    return {
+      error: 'Pernyataan SNBP sudah tercatat dan terkunci. Hubungi Guru BK/Admin bila ada kesalahan.',
+    }
+  }
+
+  const data = validated.data
+  const statementText = buildSnbpStatementText({
+    tahunSnbp: Number(entry.tahun_snbp) || 2027,
+    decision: data.decision,
+  })
+  const now = new Date().toISOString()
+
+  const updateRes = await db
+    .prepare(`
+      UPDATE snbp_announcement_students
+      SET parent_decision = ?,
+          parent_name = ?,
+          parent_address = ?,
+          parent_phone = ?,
+          student_phone = ?,
+          decline_reason = ?,
+          statement_version = ?,
+          statement_text_snapshot = ?,
+          confirmed_by_identifier = ?,
+          confirmed_at = ?,
+          updated_at = ?
+      WHERE id = ? AND parent_decision = 'belum'
+    `)
+    .bind(
+      data.decision,
+      data.parentName,
+      data.parentAddress,
+      data.parentPhone,
+      data.studentPhone,
+      data.declineReason,
+      SNBP_STATEMENT_VERSION,
+      statementText,
+      session.user.nisn,
+      now,
+      now,
+      entry.id
+    )
+    .run()
+
+  if (!updateRes.meta?.changes) {
+    return { error: 'Pernyataan SNBP sudah tersimpan sebelumnya.' }
+  }
+
+  revalidatePath('/portal-ortu')
+  revalidatePath('/dashboard/analitik')
+  return {
+    success:
+      data.decision === 'mengikuti'
+        ? 'Pernyataan kesiapan mengikuti SNBP berhasil disimpan dan terkunci.'
+        : 'Pernyataan tidak mengikuti SNBP berhasil disimpan dan terkunci.',
+  }
 }

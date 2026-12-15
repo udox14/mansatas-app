@@ -13,6 +13,7 @@ import {
   isParentTkaSelectionComplete,
 } from '@/lib/parent-tka'
 import { ensureParentDisciplineSchema, getParentDisciplineSettings } from '@/lib/parent-discipline'
+import { loadParentSnbpPortalSummary } from '@/lib/snbp-announcement'
 import { syncBkParentCommunication } from '@/lib/bk-parent-sync'
 import {
   computeFinanceSummaryFields,
@@ -316,6 +317,17 @@ export default async function PortalOrtuPage({ searchParams }: { searchParams: P
     initialPortalTab === 'dokumentasi' ? loadParentDokumentasiTabData(db) : Promise.resolve(null),
   ])
 
+  const snbpSummary =
+    Number(profil.tingkat) === 12 && taAktif?.id
+      ? await loadParentSnbpPortalSummary(
+          db,
+          siswaId,
+          profil,
+          taAktif.id,
+          tkaSummary?.bkContacts || []
+        )
+      : null
+
   const weeklyAttendanceSummary = summarizeParentAttendanceDays(weeklyAttendanceResult?.statuses || []).summary
   const todayAttendance = weeklyAttendanceResult?.statuses.find(day => day.tanggal === todayRaw) || null
 
@@ -381,6 +393,7 @@ export default async function PortalOrtuPage({ searchParams }: { searchParams: P
     jadwalObject: jadwalTabData?.jadwalObject || {},
     documentationArticles: dokumentasiTabData?.documentationArticles || [],
     tkaSummary,
+    snbpSummary,
     psikotesData: psikotesTabData?.psikotesData ?? null,
   }
 
