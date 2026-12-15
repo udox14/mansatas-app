@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Award,
   BarChart3,
+  CheckCircle2,
   ChevronRight,
   Download,
   FileSpreadsheet,
@@ -13,6 +14,8 @@ import {
   LineChart,
   ListOrdered,
   Loader2,
+  Megaphone,
+  Printer,
   RotateCcw,
   Search,
   Settings2,
@@ -34,7 +37,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PageHeader } from '@/components/layout/page-header'
 import {
-  computeAnalitikSiswa,
   filterAndSortAnalitik,
   formatInteger,
   formatScore,
@@ -43,13 +45,20 @@ import {
   type AnalitikNilaiRekap,
   type AnalitikPengaturan,
   type AnalitikSiswaComputed,
-  type AnalitikSiswaRaw,
   type AnalitikStatusFilter,
   type AnalitikTab,
 } from '@/lib/analitik-kelulusan'
+import type {
+  AnalitikScopeContext,
+  SnbpAnnouncementBundle,
+  SnbpCandidateRow,
+} from '@/lib/snbp-announcement-shared'
+import { CetakPengumumanDialog } from './cetak-pengumuman-dialog'
 import { DetailSiswaSheet } from './detail-siswa-sheet'
 import { ImportNilaiDialog } from './import-nilai-dialog'
 import { PengaturanSheet, type PengaturanSubTab } from './pengaturan-sheet'
+import { PublikasiSnbpDialog } from './publikasi-snbp-dialog'
+import { TabPersetujuanOrtuSnbp } from './tab-persetujuan-ortu-snbp'
 
 type MapelOption = {
   id: string
@@ -57,22 +66,46 @@ type MapelOption = {
   kode_mapel: string | null
 }
 
+export type AnalitikGlobalSummary = {
+  totalSiswa: number
+  kuotaPersen: number
+  kuotaCount: number
+  kuota40Persen: number
+  cutoffSnbp: number | null
+  siswaDenganNilaiSnbp: number
+  siswaDenganNilaiSpan: number
+  avgAngkatanSnbp: number | null
+  avgAngkatanSpan: number | null
+  avgAngkatanIjazah: number | null
+}
+
 type ViewMode = 'ranking' | 'rincian'
 
 export function AnalitikClient({
-  dataSiswa,
+  precomputedStudents,
+  globalSummary,
   pengaturan,
   mapelList,
   kodeByMapel,
-  canManage,
+  scopeInfo,
+  snbpBundle,
+  replacementCandidates,
 }: {
-  dataSiswa: AnalitikSiswaRaw[]
+  precomputedStudents: AnalitikSiswaComputed[]
+  globalSummary: AnalitikGlobalSummary
   pengaturan: AnalitikPengaturan
   mapelList: MapelOption[]
   kodeByMapel: Record<string, string>
-  canManage: boolean
+  scopeInfo: AnalitikScopeContext
+  snbpBundle: SnbpAnnouncementBundle
+  replacementCandidates: SnbpCandidateRow[]
 }) {
-  const [activeTab, setActiveTab] = useState<AnalitikTab>('snbp')
+  const { canManage, canAssignReplacement, mode: scopeMode, isBkOrWaliOnly } = scopeInfo
+  const isScoped = scopeMode === 'scoped'
+
+  const [activeTab, setActiveTab] = useState<AnalitikTab>(
+    isBkOrWaliOnly ? 'persetujuan' : 'snbp'
+  )
   const [viewMode, setViewMode] = useState<ViewMode>('ranking')
   const [filterKelas, setFilterKelas] = useState<string>('ALL')
   const [statusFilter, setStatusFilter] = useState<AnalitikStatusFilter>('ALL')
@@ -91,6 +124,12 @@ export function AnalitikClient({
   const [importOpen, setImportOpen] = useState(false)
   const [importSession, setImportSession] = useState(0)
 
+  const [publikasiOpen, setPublikasiOpen] = useState(false)
+  const [publikasiSession, setPublikasiSession] = useState(0)
+
+  const [cetakOpen, setCetakOpen] = useState(false)
+  const [cetakSession, setCetakSession] = useState(0)
+
   const [selectedSiswa, setSelectedSiswa] = useState<AnalitikSiswaComputed | null>(null)
 
   const openPengaturan = (tab: PengaturanSubTab) => {
@@ -104,14 +143,19 @@ export function AnalitikClient({
     setImportOpen(true)
   }
 
-  const computed = useMemo(
-    () => computeAnalitikSiswa(dataSiswa, pengaturan),
-    [dataSiswa, pengaturan]
-  )
+  const openPublikasi = () => {
+    setPublikasiSession((k) => k + 1)
+    setPublikasiOpen(true)
+  }
+
+  const openCetak = () => {
+    setCetakSession((k) => k + 1)
+    setCetakOpen(true)
+  }
 
   const kelasOptions = useMemo(() => {
     const map = new Map<string, { label: string; count: number }>()
-    for (const s of computed.students) {
+    for (const s of precomputedStudents) {
       if (!s.kelas_id) continue
       const existing = map.get(s.kelas_id)
       if (existing) {
@@ -123,29 +167,28 @@ export function AnalitikClient({
     return Array.from(map.entries())
       .map(([id, info]) => ({ id, ...info }))
       .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true, sensitivity: 'base' }))
-  }, [computed.students])
+  }, [precomputedStudents])
 
-  // Cakupan kelas (tanpa dipersempit oleh searchTerm) untuk menentukan kolom aktif Rincian Mapel
   const classScopedData = useMemo(
     () =>
-      filterAndSortAnalitik(computed.students, {
+      filterAndSortAnalitik(precomputedStudents, {
         kelasId: filterKelas,
         searchTerm: '',
         activeTab,
         statusFilter: 'ALL',
       }),
-    [computed.students, filterKelas, activeTab]
+    [precomputedStudents, filterKelas, activeTab]
   )
 
   const finalFilteredData = useMemo(
     () =>
-      filterAndSortAnalitik(computed.students, {
+      filterAndSortAnalitik(precomputedStudents, {
         kelasId: filterKelas,
         searchTerm,
         activeTab,
         statusFilter,
       }),
-    [computed.students, filterKelas, searchTerm, activeTab, statusFilter]
+    [precomputedStudents, filterKelas, searchTerm, activeTab, statusFilter]
   )
 
   const totalPages =
@@ -161,7 +204,10 @@ export function AnalitikClient({
   }, [finalFilteredData, pageSize, safePage])
 
   const arraySemester = useMemo(
-    () => (filterSemester === 'ALL' ? ([1, 2, 3, 4, 5] as const) : ([Number(filterSemester)] as const)),
+    () =>
+      filterSemester === 'ALL'
+        ? ([1, 2, 3, 4, 5] as const)
+        : ([Number(filterSemester)] as const),
     [filterSemester]
   )
 
@@ -178,7 +224,7 @@ export function AnalitikClient({
   const handleTabChange = (next: string) => {
     const tab = next as AnalitikTab
     setActiveTab(tab)
-    if (tab === 'ijazah') {
+    if (tab === 'ijazah' || tab === 'persetujuan') {
       setViewMode('ranking')
     }
     setPage(1)
@@ -210,20 +256,25 @@ export function AnalitikClient({
   const hasActiveFilters =
     filterKelas !== 'ALL' ||
     (activeTab === 'snbp' && statusFilter !== 'ALL') ||
-    (viewMode === 'rincian' && activeTab !== 'ijazah' && filterSemester !== 'ALL') ||
+    (viewMode === 'rincian' &&
+      (activeTab === 'snbp' || activeTab === 'span') &&
+      filterSemester !== 'ALL') ||
     searchTerm.trim() !== ''
 
   const showUnconfiguredNotice =
-    (activeTab === 'span' && pengaturan.mapel_span.length === 0) ||
-    ((activeTab === 'snbp' || activeTab === 'ijazah') && pengaturan.mapel_snbp.length === 0)
+    canManage &&
+    activeTab !== 'persetujuan' &&
+    ((activeTab === 'span' && pengaturan.mapel_span.length === 0) ||
+      ((activeTab === 'snbp' || activeTab === 'ijazah') && pengaturan.mapel_snbp.length === 0))
 
   const handleExportExcel = async () => {
+    if (activeTab === 'persetujuan') return
     setExportError(null)
     setIsExporting(true)
 
     try {
       const XLSX = await import('xlsx')
-      const exportSource = filterAndSortAnalitik(computed.students, {
+      const exportSource = filterAndSortAnalitik(precomputedStudents, {
         kelasId: filterKelas,
         searchTerm: '',
         activeTab,
@@ -238,7 +289,9 @@ export function AnalitikClient({
           Kelas: s.namaKelas,
           'Jumlah Nilai': s.jumlahSnbp,
           'Rata-rata SNBP': s.rataSnbp,
-          'Status SNBP': s.isEligibleSnbp ? 'ELIGIBLE (Top 40%)' : 'Reguler',
+          'Status SNBP': s.isEligibleSnbp
+            ? `ELIGIBLE (${globalSummary.kuotaPersen}%)`
+            : 'Reguler',
         }))
         const ws = XLSX.utils.json_to_sheet(rows)
         ws['!cols'] = [
@@ -306,7 +359,6 @@ export function AnalitikClient({
         return
       }
 
-      // Mode Rincian Mapel (PDSS / SPAN) — hitung mapel aktif dari exportSource (bukan search-filtered!)
       const isSnbp = activeTab === 'snbp'
       const activeMapelObj = getActiveMapelPerSmt(
         exportSource,
@@ -408,41 +460,45 @@ export function AnalitikClient({
     if (activeTab === 'span') {
       return {
         label: 'Rata-rata SPAN-PTKIN',
-        value: formatScore(computed.avgAngkatanSpan),
+        value: formatScore(globalSummary.avgAngkatanSpan),
         subtext:
-          computed.siswaDenganNilaiSpan > 0
-            ? `${computed.siswaDenganNilaiSpan} siswa ada nilai SPAN`
+          globalSummary.siswaDenganNilaiSpan > 0
+            ? `${globalSummary.siswaDenganNilaiSpan} siswa ada nilai SPAN`
             : 'Belum ada data nilai SPAN',
       }
     }
     if (activeTab === 'ijazah') {
       return {
         label: 'Rata-rata Nilai Ijazah',
-        value: formatScore(computed.avgAngkatanIjazah),
+        value: formatScore(globalSummary.avgAngkatanIjazah),
         subtext: `Rapor ${pengaturan.bobot_rapor}% · UM ${pengaturan.bobot_um}%`,
+      }
+    }
+    if (activeTab === 'persetujuan') {
+      return {
+        label: 'Ortu Setuju SNBP',
+        value: snbpBundle.config.is_published
+          ? `${snbpBundle.summary.mengikuti} / ${snbpBundle.summary.total}`
+          : '–',
+        subtext: snbpBundle.config.is_published
+          ? `${snbpBundle.summary.tidakMengikuti} menolak · ${snbpBundle.summary.belum} belum`
+          : 'Menunggu publikasi pengumuman',
       }
     }
     return {
       label: 'Rata-rata SNBP',
-      value: formatScore(computed.avgAngkatanSnbp),
+      value: formatScore(globalSummary.avgAngkatanSnbp),
       subtext:
-        computed.siswaDenganNilaiSnbp > 0
-          ? `${computed.siswaDenganNilaiSnbp} siswa ada nilai SNBP`
+        globalSummary.siswaDenganNilaiSnbp > 0
+          ? `${globalSummary.siswaDenganNilaiSnbp} siswa ada nilai SNBP`
           : 'Belum ada data nilai SNBP',
     }
-  }, [
-    activeTab,
-    computed.avgAngkatanSpan,
-    computed.siswaDenganNilaiSpan,
-    computed.avgAngkatanIjazah,
-    computed.avgAngkatanSnbp,
-    computed.siswaDenganNilaiSnbp,
-    pengaturan.bobot_rapor,
-    pengaturan.bobot_um,
-  ])
+  }, [activeTab, globalSummary, pengaturan.bobot_rapor, pengaturan.bobot_um, snbpBundle])
 
   const siswaDenganNilaiCount =
-    activeTab === 'span' ? computed.siswaDenganNilaiSpan : computed.siswaDenganNilaiSnbp
+    activeTab === 'span'
+      ? globalSummary.siswaDenganNilaiSpan
+      : globalSummary.siswaDenganNilaiSnbp
 
   const exportButtonLabel =
     activeTab === 'snbp'
@@ -458,16 +514,46 @@ export function AnalitikClient({
   const activeMapelPerSmt =
     activeTab === 'span' ? activeMapelSPANPerSmt : activeMapelSNBPPerSmt
 
+  const { config: annConfig, summary: annSummary } = snbpBundle
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="Analitik Kelulusan & SNBP"
-        description="Pemeringkatan kelas 12, kuota SNBP 40%, SPAN-PTKIN, dan simulasi nilai ijazah."
+        description="Pemeringkatan kelas 12, pengumuman eligible SNBP, persetujuan orang tua, SPAN-PTKIN, dan simulasi ijazah."
         icon={LineChart}
         iconColor="text-emerald-600"
       >
+        {(annConfig.is_published || canManage) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openCetak}
+            className="h-9 gap-1.5 text-xs"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Cetak Pengumuman
+          </Button>
+        )}
         {canManage && (
           <>
+            <Button
+              type="button"
+              variant={annConfig.is_published ? 'outline' : 'default'}
+              size="sm"
+              onClick={openPublikasi}
+              className={`h-9 gap-1.5 text-xs ${
+                annConfig.is_published
+                  ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
+              }`}
+            >
+              <Megaphone className="h-3.5 w-3.5" />
+              {annConfig.is_published
+                ? `Pengumuman (${annConfig.kuota_persen}%)`
+                : 'Publikasi SNBP'}
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -500,17 +586,21 @@ export function AnalitikClient({
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard
           label="Siswa Kelas 12"
-          value={formatInteger(computed.students.length)}
-          subtext={`${formatInteger(siswaDenganNilaiCount)} sudah memiliki nilai`}
+          value={formatInteger(globalSummary.totalSiswa)}
+          subtext={
+            isScoped
+              ? `${precomputedStudents.length} siswa di kelas binaan Anda`
+              : `${formatInteger(siswaDenganNilaiCount)} sudah memiliki nilai`
+          }
           icon={<Users className="h-4 w-4 text-slate-400" />}
         />
         <KpiCard
-          label="Kuota SNBP 40%"
-          value={`${formatInteger(computed.kuota40Persen)} siswa`}
+          label={`Kuota SNBP (${globalSummary.kuotaPersen}%)`}
+          value={`${formatInteger(globalSummary.kuotaCount)} siswa`}
           subtext={
-            computed.cutoffSnbp !== null
-              ? `Batas eligible ≥ ${formatScore(computed.cutoffSnbp)}`
-              : 'Menunggu nilai rapor SNBP'
+            globalSummary.cutoffSnbp !== null
+              ? `Batas ≥ ${formatScore(globalSummary.cutoffSnbp)} · penuh ${annConfig.kuota_penuh_persen}% (${globalSummary.kuota40Persen})`
+              : `Dari kuota penuh ${annConfig.kuota_penuh_persen}% (${globalSummary.kuota40Persen} siswa)`
           }
           icon={<Award className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}
           accent="emerald"
@@ -519,7 +609,13 @@ export function AnalitikClient({
           label={avgCardConfig.label}
           value={avgCardConfig.value}
           subtext={avgCardConfig.subtext}
-          icon={<BarChart3 className="h-4 w-4 text-sky-600 dark:text-sky-400" />}
+          icon={
+            activeTab === 'persetujuan' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <BarChart3 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            )
+          }
         />
         <div
           onClick={
@@ -550,15 +646,19 @@ export function AnalitikClient({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Konfigurasi Aktif
+              {annConfig.is_published ? 'Status Pengumuman' : 'Konfigurasi Aktif'}
             </span>
             <SlidersHorizontal className="h-4 w-4 text-slate-400" />
           </div>
           <div className="mt-1.5 text-lg font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-50">
-            {pengaturan.mapel_snbp.length} SNBP · {pengaturan.mapel_span.length} SPAN
+            {annConfig.is_published
+              ? `Terbit ${annConfig.kuota_persen}% · ${annSummary.mengikuti}/${annSummary.total} Setuju`
+              : `${pengaturan.mapel_snbp.length} SNBP · ${pengaturan.mapel_span.length} SPAN`}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-            Rapor {pengaturan.bobot_rapor}% · UM {pengaturan.bobot_um}%
+          <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {annConfig.is_published
+              ? `${annConfig.tahap_label}`
+              : `Rapor ${pengaturan.bobot_rapor}% · UM ${pengaturan.bobot_um}%`}
           </div>
         </div>
       </div>
@@ -574,17 +674,15 @@ export function AnalitikClient({
                 : 'Mata pelajaran acuan SNBP / PDSS belum dipilih.'}
             </span>
           </div>
-          {canManage && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => openPengaturan(activeTab === 'span' ? 'span' : 'snbp')}
-              className="h-7 border-amber-300 bg-white px-2.5 text-xs text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950"
-            >
-              Atur Mapel Sekarang
-            </Button>
-          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => openPengaturan(activeTab === 'span' ? 'span' : 'snbp')}
+            className="h-7 border-amber-300 bg-white px-2.5 text-xs text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950"
+          >
+            Atur Mapel Sekarang
+          </Button>
         </div>
       )}
 
@@ -615,264 +713,299 @@ export function AnalitikClient({
         <div className="flex flex-col gap-2 border-b border-surface px-3 pt-2 pb-2 sm:flex-row sm:items-center sm:justify-between sm:pb-0">
           <div className="overflow-x-auto no-scrollbar">
             <TabsList className="h-auto bg-transparent p-0 gap-1">
-              {(
-                [
-                  { id: 'snbp', label: 'SNBP 40%' },
-                  { id: 'span', label: 'SPAN-PTKIN' },
-                  { id: 'ijazah', label: 'Simulasi Ijazah' },
-                ] as const
-              ).map((tab) => (
-                <TabsTrigger
-                  key={tab.id}
-                  value={tab.id}
-                  className="relative rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-500 shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-emerald-600 data-[state=active]:bg-transparent data-[state=active]:text-emerald-700 data-[state=active]:shadow-none dark:text-slate-400 dark:hover:text-slate-200 dark:data-[state=active]:border-emerald-400 dark:data-[state=active]:text-emerald-400"
-                >
-                  {tab.label}
-                </TabsTrigger>
-              ))}
+              <TabsTrigger
+                value="snbp"
+                className="relative rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-500 shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-emerald-600 data-[state=active]:bg-transparent data-[state=active]:text-emerald-700 data-[state=active]:shadow-none dark:text-slate-400 dark:hover:text-slate-200 dark:data-[state=active]:border-emerald-400 dark:data-[state=active]:text-emerald-400"
+              >
+                SNBP {globalSummary.kuotaPersen}%
+              </TabsTrigger>
+              <TabsTrigger
+                value="span"
+                className="relative rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-500 shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-emerald-600 data-[state=active]:bg-transparent data-[state=active]:text-emerald-700 data-[state=active]:shadow-none dark:text-slate-400 dark:hover:text-slate-200 dark:data-[state=active]:border-emerald-400 dark:data-[state=active]:text-emerald-400"
+              >
+                SPAN-PTKIN
+              </TabsTrigger>
+              <TabsTrigger
+                value="ijazah"
+                className="relative rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-500 shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-emerald-600 data-[state=active]:bg-transparent data-[state=active]:text-emerald-700 data-[state=active]:shadow-none dark:text-slate-400 dark:hover:text-slate-200 dark:data-[state=active]:border-emerald-400 dark:data-[state=active]:text-emerald-400"
+              >
+                Simulasi Ijazah
+              </TabsTrigger>
+              <TabsTrigger
+                value="persetujuan"
+                className="relative gap-1.5 rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-500 shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-emerald-600 data-[state=active]:bg-transparent data-[state=active]:text-emerald-700 data-[state=active]:shadow-none dark:text-slate-400 dark:hover:text-slate-200 dark:data-[state=active]:border-emerald-400 dark:data-[state=active]:text-emerald-400"
+              >
+                <span>Persetujuan Ortu</span>
+                {annSummary.perluPengganti > 0 ? (
+                  <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                    {annSummary.perluPengganti} ganti
+                  </span>
+                ) : annConfig.is_published && annSummary.total > 0 ? (
+                  <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                    {annSummary.mengikuti}/{annSummary.total}
+                  </span>
+                ) : null}
+              </TabsTrigger>
             </TabsList>
           </div>
 
-          <div className="flex items-center justify-between gap-2 sm:pb-2">
-            {activeTab !== 'ijazah' && (
-              <div
-                role="group"
-                aria-label="Mode tampilan tabel"
-                className="inline-flex rounded-lg border border-surface bg-surface-2 p-0.5"
+          {activeTab !== 'persetujuan' && (
+            <div className="flex items-center justify-between gap-2 sm:pb-2">
+              {activeTab !== 'ijazah' && (
+                <div
+                  role="group"
+                  aria-label="Mode tampilan tabel"
+                  className="inline-flex rounded-lg border border-surface bg-surface-2 p-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('ranking')
+                      setPage(1)
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      viewMode === 'ranking'
+                        ? 'bg-surface text-slate-900 shadow-sm dark:text-slate-50'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <ListOrdered className="h-3.5 w-3.5" />
+                    Ranking
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('rincian')
+                      setPage(1)
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      viewMode === 'rincian'
+                        ? 'bg-surface text-slate-900 shadow-sm dark:text-slate-50'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <TableProperties className="h-3.5 w-3.5" />
+                    Rincian Mapel
+                  </button>
+                </div>
+              )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isExporting || precomputedStudents.length === 0}
+                onClick={handleExportExcel}
+                className="h-8 gap-1.5 text-xs ml-auto sm:ml-0"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode('ranking')
-                    setPage(1)
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    viewMode === 'ranking'
-                      ? 'bg-surface text-slate-900 shadow-sm dark:text-slate-50'
-                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <ListOrdered className="h-3.5 w-3.5" />
-                  Ranking
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode('rincian')
-                    setPage(1)
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    viewMode === 'rincian'
-                      ? 'bg-surface text-slate-900 shadow-sm dark:text-slate-50'
-                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <TableProperties className="h-3.5 w-3.5" />
-                  Rincian Mapel
-                </button>
+                {isExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {exportButtonLabel}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Unified Filter Bar (hanya untuk tab ranking/nilai) */}
+        {activeTab !== 'persetujuan' && (
+          <div
+            data-dashboard-guide-target="filters"
+            className="flex flex-wrap items-center gap-2.5 border-b border-surface-2 bg-surface-2/50 px-4 py-3"
+          >
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+              <Input
+                placeholder="Cari nama atau NISN..."
+                value={searchTerm}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                className="h-9 bg-surface pl-8 text-xs sm:text-sm"
+              />
+            </div>
+
+            <div className="w-full sm:w-48">
+              <Select value={filterKelas} onValueChange={handleKelasChange}>
+                <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
+                  <SelectValue placeholder="Semua Kelas 12" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">
+                    {isScoped ? 'Semua Kelas Binaan' : 'Semua Kelas 12'} ({precomputedStudents.length})
+                  </SelectItem>
+                  {kelasOptions.map((k) => (
+                    <SelectItem key={k.id} value={k.id}>
+                      {k.label} ({k.count})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {activeTab === 'snbp' && (
+              <div className="w-full sm:w-44">
+                <Select value={statusFilter} onValueChange={handleStatusChange}>
+                  <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
+                    <SelectValue placeholder="Semua Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Semua Status</SelectItem>
+                    <SelectItem value="ELIGIBLE">
+                      Eligible ({globalSummary.kuotaPersen}%)
+                    </SelectItem>
+                    <SelectItem value="REGULER">Reguler</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isExporting || computed.students.length === 0}
-              onClick={handleExportExcel}
-              className="h-8 gap-1.5 text-xs ml-auto sm:ml-0"
-            >
-              {isExporting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              {exportButtonLabel}
-            </Button>
-          </div>
-        </div>
-
-        {/* Unified Filter Bar */}
-        <div
-          data-dashboard-guide-target="filters"
-          className="flex flex-wrap items-center gap-2.5 border-b border-surface-2 bg-surface-2/50 px-4 py-3"
-        >
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-            <Input
-              placeholder="Cari nama atau NISN..."
-              value={searchTerm}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              className="h-9 bg-surface pl-8 text-xs sm:text-sm"
-            />
-          </div>
-
-          <div className="w-full sm:w-48">
-            <Select value={filterKelas} onValueChange={handleKelasChange}>
-              <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
-                <SelectValue placeholder="Semua Kelas 12" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">
-                  Semua Kelas 12 ({computed.students.length})
-                </SelectItem>
-                {kelasOptions.map((k) => (
-                  <SelectItem key={k.id} value={k.id}>
-                    {k.label} ({k.count})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {activeTab === 'snbp' && (
-            <div className="w-full sm:w-44">
-              <Select value={statusFilter} onValueChange={handleStatusChange}>
-                <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
-                  <SelectValue placeholder="Semua Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">Semua Status</SelectItem>
-                  <SelectItem value="ELIGIBLE">Eligible (Top 40%)</SelectItem>
-                  <SelectItem value="REGULER">Reguler</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {activeTab !== 'ijazah' && viewMode === 'rincian' && (
-            <div className="w-full sm:w-40">
-              <Select
-                value={filterSemester}
-                onValueChange={(v) => {
-                  setFilterSemester(v)
-                  setPage(1)
-                }}
-              >
-                <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
-                  <SelectValue placeholder="Semua Semester" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">Semua Semester</SelectItem>
-                  <SelectItem value="1">Semester 1</SelectItem>
-                  <SelectItem value="2">Semester 2</SelectItem>
-                  <SelectItem value="3">Semester 3</SelectItem>
-                  <SelectItem value="4">Semester 4</SelectItem>
-                  <SelectItem value="5">Semester 5</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {hasActiveFilters && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleResetFilters}
-              className="h-9 gap-1.5 px-2.5 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </Button>
-          )}
-        </div>
-
-        {/* Table Content */}
-        <div data-dashboard-guide-target="results">
-          {computed.students.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-muted-foreground">
-              <GraduationCap className="mb-2.5 h-8 w-8 opacity-30" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Belum ada siswa kelas 12 aktif.
-              </p>
-              <p className="mt-1 text-xs">
-                Data siswa tingkat 12 akan otomatis muncul di halaman ini.
-              </p>
-            </div>
-          ) : finalFilteredData.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-muted-foreground">
-              <Search className="mb-2.5 h-8 w-8 opacity-30" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Tidak ada siswa yang sesuai dengan filter.
-              </p>
-              {hasActiveFilters && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleResetFilters}
-                  className="mt-3 h-8 text-xs"
+            {(activeTab === 'snbp' || activeTab === 'span') && viewMode === 'rincian' && (
+              <div className="w-full sm:w-40">
+                <Select
+                  value={filterSemester}
+                  onValueChange={(v) => {
+                    setFilterSemester(v)
+                    setPage(1)
+                  }}
                 >
-                  Reset Filter
-                </Button>
-              )}
-            </div>
-          ) : (
+                  <SelectTrigger className="h-9 bg-surface text-xs sm:text-sm">
+                    <SelectValue placeholder="Semua Semester" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Semua Semester</SelectItem>
+                    <SelectItem value="1">Semester 1</SelectItem>
+                    <SelectItem value="2">Semester 2</SelectItem>
+                    <SelectItem value="3">Semester 3</SelectItem>
+                    <SelectItem value="4">Semester 4</SelectItem>
+                    <SelectItem value="5">Semester 5</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleResetFilters}
+                className="h-9 gap-1.5 px-2.5 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* Tab Contents */}
+        <div data-dashboard-guide-target="results">
+          <TabsContent value="persetujuan" className="m-0">
+            <TabPersetujuanOrtuSnbp
+              bundle={snbpBundle}
+              candidates={replacementCandidates}
+              canManage={canManage}
+              canAssignReplacement={canAssignReplacement}
+              isScoped={isScoped}
+              onOpenPublish={canManage ? openPublikasi : undefined}
+            />
+          </TabsContent>
+
+          {activeTab !== 'persetujuan' && (
             <>
-              {/* TAB SNBP */}
-              <TabsContent value="snbp" className="m-0">
-                {viewMode === 'ranking' ? (
-                  <RankingTable
-                    rows={paginatedData}
-                    mode="snbp"
-                    bobotRapor={pengaturan.bobot_rapor}
-                    bobotUM={pengaturan.bobot_um}
-                    onSelectSiswa={setSelectedSiswa}
-                  />
-                ) : (
-                  <RincianMatrixTable
-                    rows={paginatedData}
-                    mode="snbp"
-                    arraySemester={arraySemester}
-                    activeMapelPerSmt={activeMapelPerSmt}
-                    kodeByMapel={kodeByMapel}
-                    onSelectSiswa={setSelectedSiswa}
-                  />
-                )}
-              </TabsContent>
+              {precomputedStudents.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-muted-foreground">
+                  <GraduationCap className="mb-2.5 h-8 w-8 opacity-30" />
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                    {isScoped
+                      ? 'Belum ada siswa kelas 12 di kelas binaan Anda.'
+                      : 'Belum ada siswa kelas 12 aktif.'}
+                  </p>
+                </div>
+              ) : finalFilteredData.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-muted-foreground">
+                  <Search className="mb-2.5 h-8 w-8 opacity-30" />
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                    Tidak ada siswa yang sesuai dengan filter.
+                  </p>
+                  {hasActiveFilters && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleResetFilters}
+                      className="mt-3 h-8 text-xs"
+                    >
+                      Reset Filter
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <TabsContent value="snbp" className="m-0">
+                    {viewMode === 'ranking' ? (
+                      <RankingTable
+                        rows={paginatedData}
+                        mode="snbp"
+                        bobotRapor={pengaturan.bobot_rapor}
+                        bobotUM={pengaturan.bobot_um}
+                        onSelectSiswa={setSelectedSiswa}
+                      />
+                    ) : (
+                      <RincianMatrixTable
+                        rows={paginatedData}
+                        mode="snbp"
+                        arraySemester={arraySemester}
+                        activeMapelPerSmt={activeMapelPerSmt}
+                        kodeByMapel={kodeByMapel}
+                        onSelectSiswa={setSelectedSiswa}
+                      />
+                    )}
+                  </TabsContent>
 
-              {/* TAB SPAN */}
-              <TabsContent value="span" className="m-0">
-                {viewMode === 'ranking' ? (
-                  <RankingTable
-                    rows={paginatedData}
-                    mode="span"
-                    bobotRapor={pengaturan.bobot_rapor}
-                    bobotUM={pengaturan.bobot_um}
-                    onSelectSiswa={setSelectedSiswa}
-                  />
-                ) : (
-                  <RincianMatrixTable
-                    rows={paginatedData}
-                    mode="span"
-                    arraySemester={arraySemester}
-                    activeMapelPerSmt={activeMapelPerSmt}
-                    kodeByMapel={kodeByMapel}
-                    onSelectSiswa={setSelectedSiswa}
-                  />
-                )}
-              </TabsContent>
+                  <TabsContent value="span" className="m-0">
+                    {viewMode === 'ranking' ? (
+                      <RankingTable
+                        rows={paginatedData}
+                        mode="span"
+                        bobotRapor={pengaturan.bobot_rapor}
+                        bobotUM={pengaturan.bobot_um}
+                        onSelectSiswa={setSelectedSiswa}
+                      />
+                    ) : (
+                      <RincianMatrixTable
+                        rows={paginatedData}
+                        mode="span"
+                        arraySemester={arraySemester}
+                        activeMapelPerSmt={activeMapelPerSmt}
+                        kodeByMapel={kodeByMapel}
+                        onSelectSiswa={setSelectedSiswa}
+                      />
+                    )}
+                  </TabsContent>
 
-              {/* TAB SIMULASI IJAZAH */}
-              <TabsContent value="ijazah" className="m-0">
-                <RankingTable
-                  rows={paginatedData}
-                  mode="ijazah"
-                  bobotRapor={pengaturan.bobot_rapor}
-                  bobotUM={pengaturan.bobot_um}
-                  onSelectSiswa={setSelectedSiswa}
-                />
-              </TabsContent>
+                  <TabsContent value="ijazah" className="m-0">
+                    <RankingTable
+                      rows={paginatedData}
+                      mode="ijazah"
+                      bobotRapor={pengaturan.bobot_rapor}
+                      bobotUM={pengaturan.bobot_um}
+                      onSelectSiswa={setSelectedSiswa}
+                    />
+                  </TabsContent>
 
-              <DataPagination
-                total={finalFilteredData.length}
-                page={safePage}
-                pageSize={pageSize}
-                onPageChange={setPage}
-                onPageSizeChange={setPageSize}
-                entityLabel="siswa"
-                pageSizeOptions={[10, 20, 50, 100]}
-              />
+                  <DataPagination
+                    total={finalFilteredData.length}
+                    page={safePage}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                    entityLabel="siswa"
+                    pageSizeOptions={[10, 20, 50, 100]}
+                  />
+                </>
+              )}
             </>
           )}
         </div>
@@ -886,13 +1019,34 @@ export function AnalitikClient({
           if (!open) setSelectedSiswa(null)
         }}
         pengaturan={pengaturan}
-        activeTab={activeTab}
-        totalSiswa={computed.students.length}
+        activeTab={activeTab === 'persetujuan' ? 'snbp' : activeTab}
+        totalSiswa={globalSummary.totalSiswa}
       />
 
-      {/* Pengaturan & Import (Khusus Admin) */}
+      {/* Cetak Pengumuman (Admin, BK, Wali Kelas) */}
+      <CetakPengumumanDialog
+        open={cetakOpen}
+        onOpenChange={setCetakOpen}
+        sessionKey={cetakSession}
+        canManage={canManage}
+        isPublished={annConfig.is_published}
+        kuotaPersen={annConfig.kuota_persen}
+        tahunSnbp={annConfig.tahun_snbp}
+        kelasOptions={kelasOptions}
+      />
+
+      {/* Pengaturan, Import & Publikasi (Khusus Admin) */}
       {canManage && (
         <>
+          <PublikasiSnbpDialog
+            open={publikasiOpen}
+            onOpenChange={setPublikasiOpen}
+            sessionKey={publikasiSession}
+            config={annConfig}
+            totalKelas12={globalSummary.totalSiswa}
+            eligibleDenganNilai={globalSummary.siswaDenganNilaiSnbp}
+            alreadyPublishedCount={annSummary.total}
+          />
           <PengaturanSheet
             open={pengaturanOpen}
             onOpenChange={setPengaturanOpen}
@@ -952,7 +1106,7 @@ function RankingTable({
   onSelectSiswa,
 }: {
   rows: AnalitikSiswaComputed[]
-  mode: AnalitikTab
+  mode: 'snbp' | 'span' | 'ijazah'
   bobotRapor: number
   bobotUM: number
   onSelectSiswa: (siswa: AnalitikSiswaComputed) => void

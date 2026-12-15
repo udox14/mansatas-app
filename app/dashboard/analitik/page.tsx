@@ -6,20 +6,33 @@ import { getCurrentUser } from '@/utils/auth/server'
 import { parseJsonCol } from '@/utils/db'
 import { getDB } from '@/utils/db-server'
 import { checkFeatureAccess, getUserRoles } from '@/lib/features'
-import { ADMINISTRATIVE_ROLES } from '@/lib/action-security'
 import { buildMapelLookup, canonicalizeNilaiSemester } from '@/lib/rekap-nilai-mapel'
-import { normalizePengaturan, type AnalitikSiswaRaw } from '@/lib/analitik-kelulusan'
+import {
+  computeAnalitikSiswa,
+  normalizePengaturan,
+  type AnalitikSiswaRaw,
+} from '@/lib/analitik-kelulusan'
+import {
+  loadSnbpAnnouncementData,
+  resolveAnalitikClassScope,
+  type AnalitikScopeContext,
+  type SnbpCandidateRow,
+} from '@/lib/snbp-announcement'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageLoading } from '@/components/layout/page-loading'
-import { AnalitikClient } from './components/analitik-client'
+import { AnalitikClient, type AnalitikGlobalSummary } from './components/analitik-client'
 
 export const metadata = { title: 'Analitik Kelulusan - MANSATAS App' }
 export const dynamic = 'force-dynamic'
 
-async function AnalitikDataFetcher({ canManage }: { canManage: boolean }) {
+async function AnalitikDataFetcher({
+  scope,
+}: {
+  scope: AnalitikScopeContext
+}) {
   const db = await getDB()
 
-  const [pengaturan, mapelResult, siswaResult] = await Promise.all([
+  const [pengaturan, mapelResult, siswaResult, snbpBundle] = await Promise.all([
     db.prepare("SELECT * FROM pengaturan_akademik WHERE id = 'global'").first<any>(),
     db
       .prepare('SELECT id, nama_mapel, kode_mapel FROM mata_pelajaran ORDER BY nama_mapel')
@@ -36,6 +49,7 @@ async function AnalitikDataFetcher({ canManage }: { canManage: boolean }) {
         ORDER BY s.nama_lengkap
       `)
       .all<any>(),
+    loadSnbpAnnouncementData(db, scope),
   ])
 
   const mapelList = mapelResult.results || []
@@ -61,7 +75,7 @@ async function AnalitikDataFetcher({ canManage }: { canManage: boolean }) {
   const canonicalize = (raw: string | null | undefined) =>
     canonicalizeNilaiSemester(parseJsonCol<Record<string, number>>(raw, {}), mapelLookup)
 
-  const dataSiswa: AnalitikSiswaRaw[] = (siswaResult.results || []).map((s: any) => ({
+  const dataSiswaAll: AnalitikSiswaRaw[] = (siswaResult.results || []).map((s: any) => ({
     id: s.id,
     nisn: s.nisn ?? null,
     nama_lengkap: s.nama_lengkap,
@@ -81,15 +95,69 @@ async function AnalitikDataFetcher({ canManage }: { canManage: boolean }) {
     },
   }))
 
+  const globalComputed = computeAnalitikSiswa(dataSiswaAll, parsedPengaturan, {
+    kuotaPersen: snbpBundle.config.kuota_persen,
+  })
+
+  // Untuk BK & Wali Kelas (scoped), filter daftar siswa sesuai kelas binaannya setelah rank global dihitung.
+  const allowedClassSet =
+    scope.mode === 'scoped' ? new Set(scope.allowedClassIds || []) : null
+  const visibleStudents = allowedClassSet
+    ? globalComputed.students.filter((s) => s.kelas_id && allowedSetHas(allowedClassSet, s.kelas_id))
+    : globalComputed.students
+
+  // Kandidat pengganti: semua siswa kelas 12 aktif yang belum masuk daftar pengumuman, urut rank SNBP tertinggi.
+  let replacementCandidates: SnbpCandidateRow[] = []
+  if (scope.canAssignReplacement && snbpBundle.config.id && snbpBundle.config.is_published) {
+    const existingIdsRes = await db
+      .prepare('SELECT siswa_id FROM snbp_announcement_students WHERE announcement_id = ?')
+      .bind(snbpBundle.config.id)
+      .all<{ siswa_id: string }>()
+    const announcedIds = new Set((existingIdsRes.results || []).map((r) => r.siswa_id))
+    replacementCandidates = globalComputed.students
+      .filter((s) => !announcedIds.has(s.id))
+      .sort((a, b) => a.rankSnbp - b.rankSnbp)
+      .map((s) => ({
+        siswa_id: s.id,
+        nisn: s.nisn,
+        nama_lengkap: s.nama_lengkap,
+        kelas_id: s.kelas_id,
+        kelas_nama: s.namaKelas,
+        rank_snbp: s.rankSnbp,
+        jumlah_snbp: s.jumlahSnbp,
+        rata_snbp: s.rataSnbp,
+      }))
+  }
+
+  const globalSummary: AnalitikGlobalSummary = {
+    totalSiswa: globalComputed.students.length,
+    kuotaPersen: globalComputed.kuotaPersen,
+    kuotaCount: globalComputed.kuotaCount,
+    kuota40Persen: globalComputed.kuota40Persen,
+    cutoffSnbp: globalComputed.cutoffSnbp,
+    siswaDenganNilaiSnbp: globalComputed.siswaDenganNilaiSnbp,
+    siswaDenganNilaiSpan: globalComputed.siswaDenganNilaiSpan,
+    avgAngkatanSnbp: globalComputed.avgAngkatanSnbp,
+    avgAngkatanSpan: globalComputed.avgAngkatanSpan,
+    avgAngkatanIjazah: globalComputed.avgAngkatanIjazah,
+  }
+
   return (
     <AnalitikClient
-      dataSiswa={dataSiswa}
+      precomputedStudents={visibleStudents}
+      globalSummary={globalSummary}
       pengaturan={parsedPengaturan}
       mapelList={mapelList}
       kodeByMapel={mapelLookup.kodeByMapel}
-      canManage={canManage}
+      scopeInfo={scope}
+      snbpBundle={snbpBundle}
+      replacementCandidates={replacementCandidates}
     />
   )
+}
+
+function allowedSetHas(set: Set<string>, id: string) {
+  return set.has(id)
 }
 
 export default async function AnalitikPage() {
@@ -97,9 +165,9 @@ export default async function AnalitikPage() {
   if (!user) redirect('/login')
   const db = await getDB()
   if (!(await checkFeatureAccess(db, user.id, 'analitik'))) redirect('/dashboard')
-  const canManage = (await getUserRoles(db, user.id)).some((role) =>
-    (ADMINISTRATIVE_ROLES as readonly string[]).includes(role)
-  )
+
+  const roles = await getUserRoles(db, user.id)
+  const scope = await resolveAnalitikClassScope(db, user.id, roles)
 
   return (
     <div className="space-y-4 pb-12">
@@ -108,7 +176,7 @@ export default async function AnalitikPage() {
           <div className="space-y-4">
             <PageHeader
               title="Analitik Kelulusan & SNBP"
-              description="Pemeringkatan kelas 12, kuota SNBP 40%, SPAN-PTKIN, dan simulasi nilai ijazah."
+              description="Pemeringkatan kelas 12, kuota SNBP, publikasi pengumuman, SPAN-PTKIN, dan simulasi nilai ijazah."
               icon={LineChart}
               iconColor="text-emerald-600"
             />
@@ -116,7 +184,7 @@ export default async function AnalitikPage() {
           </div>
         }
       >
-        <AnalitikDataFetcher canManage={canManage} />
+        <AnalitikDataFetcher scope={scope} />
       </Suspense>
     </div>
   )
